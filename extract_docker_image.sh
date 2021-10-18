@@ -1,5 +1,5 @@
 #!/bin/sh
-set -ex
+set -e
 
 main(){
   # $1 docker image tag
