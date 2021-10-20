@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 set -e
 
 main(){
@@ -12,7 +12,8 @@ main(){
   docker image inspect "$tag" > /dev/null
   
   # extra files
-  local container="tmp_container_$(date '+%F-%H-%M-%S-%N')"
+  local container
+  container="tmp_container_$(date '+%F-%H-%M-%S-%N')"
   docker container create --name "$container" "$tag" ''
   mkdir -p "$dest_dir"
   docker container export "$container" | tar xf - -C "$dest_dir"
