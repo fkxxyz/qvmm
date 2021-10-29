@@ -10,11 +10,18 @@ cmd_umount(){
   
   test "${nbd_device:0:5}" == "/dev/"
   
-  local mounted_partitions
-  mounted_partitions="$(mount | grep "^$nbd_device" | cut -d' ' -f1)"
-  if [ "$mounted_partitions" ]; then
-    echo "$mounted_partitions" | xargs sudo umount
-  fi
+  local device
+  while IFS='' read -r device; do
+    sudo umount "$device"
+  done < <(mount | grep "^$nbd_device" | cut -d' ' -f1 | tac)
+}
+
+cmd_disconnect_all() {
+  mkdir -p "$CONNECTED_NBD_DIR"
+  local nbdf
+  while IFS='' read -r nbdf; do
+    cmd_disconnect "/dev/$nbdf"
+  done < <(ls -t1 "$CONNECTED_NBD_DIR")
 }
 
 cmd_disconnect() {
@@ -93,6 +100,7 @@ cmd_help(){
 
 Commands:
   umount
+  disconnect_all
   disconnect
   connect
   help
