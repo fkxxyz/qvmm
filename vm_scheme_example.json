@@ -1,0 +1,39 @@
+{
+  "name": "home-cloud-box",
+  "uuid": "253f6ed1-4cf4-4c68-82d7-92906ba11e94",
+  "kernel": "alpine",
+  "path": "$HOME/.cache/qemu-vm",
+  "installer": "\"$SHELLDIR/busybox_rootfs.sh\" build \"${ROOTFS}\"",
+  "disks": [
+    {
+      "id": "system",
+      "size": "2G",
+      "system": true,
+      "partitions": [
+        {
+          "fs_type": "ext4",
+          "size": "full",
+          "mount_point": "/"
+        }
+      ]
+    },
+    {
+      "id": "data",
+      "size": "16G",
+      "system": false,
+      "partitions": [
+        {
+          "fs_type": "ext4",
+          "size": "8G",
+          "mount_point": "/home"
+        },
+        {
+          "fs_type": "ext4",
+          "size": "full",
+          "mount_point": "/var/lib/docker"
+        }
+      ]
+    }
+  ]
+}
+

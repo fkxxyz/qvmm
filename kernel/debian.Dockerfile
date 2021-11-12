@@ -1,0 +1,13 @@
+FROM debian:buster-slim
+
+# 源
+RUN printf 'deb http://mirrors.bfsu.edu.cn/debian stable main contrib non-free\n' > /etc/apt/sources.list && \
+    printf 'APT::Install-Recommends "false";\nAPT::Install-Suggests "false";\n' > /etc/apt/apt.conf.d/no-recommends-suggests
+RUN apt-get update
+
+# 安装内核
+RUN apt-get install -y linux-image-amd64
+
+# 复制内核
+RUN cp /vmlinuz /boot/vmlinuz
+
