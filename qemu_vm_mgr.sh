@@ -13,10 +13,12 @@ fi
 
 cmd_kernel() {
   # 列出所有支持的内核
+  # shellcheck disable=SC2012
   ls -1 "$SHELLDIR/kernel" | sed -nE '/.+\.Dockerfile/{s/(.+)\.Dockerfile/\1/g;p}'
 }
 
 cmd_print_initramfs_init() {
+  # shellcheck disable=SC2016
   printf '%s' '#!/usr/bin/busybox ash
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
@@ -97,7 +99,7 @@ cmd_kernel_make() {
   local modules_size
   modules_size="$(du -s "$tmp_modules" | cut -d $'\t' -f 1)"
   rm -f "$dist/kernel-modules.ext4.img"
-  qemu-img create -f raw "$dist/kernel-modules.ext4.img" "$(printf '%.0f' "$((${modules_size}*8/7))")K"
+  qemu-img create -f raw "$dist/kernel-modules.ext4.img" "$(printf '%.0f' "$((modules_size*8/7))")K"
   mkfs.ext4 -F -O ^has_journal "$dist/kernel-modules.ext4.img" >/dev/null
 
   # 复制模块到磁盘镜像
@@ -211,7 +213,6 @@ cmd_build(){
   "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
 
   # 创建所有虚拟磁盘
-  local disk_rebuilt_list=()  # 虚拟磁盘是否已被重建
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     if [ "${disk_system_list[$i]}" != "true" ]; then
       continue
@@ -312,16 +313,19 @@ cmd_build(){
       local fstype="${partition_fs_type_list[$j]}"
       local mount_point="${partition_mount_point_list[$j]}"
       if [ "$mount_point" == "/" ]; then
-        fstab_str="${fstab_str}/dev/vd$(printf \\$(printf '%03o' $((97+i))))$((j+1)) $mount_point $fstype rw,relatime 0 1
+        # shellcheck disable=SC2059
+        fstab_str="${fstab_str}/dev/vd$(printf "\\$(printf '%03o' $((97+i)))")$((j+1)) $mount_point $fstype rw,relatime 0 1
 "
       else
-        fstab_str="${fstab_str}/dev/vd$(printf \\$(printf '%03o' $((97+i))))$((j+1)) $mount_point $fstype rw,relatime 0 2
+        # shellcheck disable=SC2059
+        fstab_str="${fstab_str}/dev/vd$(printf "\\$(printf '%03o' $((97+i)))")$((j+1)) $mount_point $fstype rw,relatime 0 2
 "
       fi
     done
   done
 
   # 安装 rootfs
+  # shellcheck disable=SC2086
   sudo $VM_INSTALLER
 
   # 写入 fstab

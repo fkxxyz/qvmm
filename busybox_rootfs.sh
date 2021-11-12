@@ -1,8 +1,6 @@
 #!/bin/bash
 set -e
 
-SHELLDIR="$(dirname "$(readlink -f "$0")")"
-
 
 cmd_print_inittab() {
   printf '%s' '# /etc/inittab init(8) configuration for BusyBox
@@ -88,7 +86,7 @@ cmd_install_busybox(){
   test -x "$bin/busybox"
 
   # 链接所有命令
-  "$bin/busybox" --list | grep -v '^busybox$' | xargs -i ln -s busybox "$bin/{}"
+  "$bin/busybox" --list | grep -v '^busybox$' | xargs -I {} ln -s busybox "$bin/{}"
 }
 
 cmd_build() {
