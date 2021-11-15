@@ -362,33 +362,6 @@ cmd_build(){
   done
 }
 
-cmd_help(){
-  printf 'Usage: %s COMMAND
-Virtial machines manager.
-Require the SCHEME variable, which is the path of the scheme file
-
-Commands:
-  scheme                print the scheme format help
-  kernel                list supported kernels
-
-  build                 build system virtual disk image
-
-  list                  list all virtial machines
-  create <name>         create a new virtial machine
-  remove <name>         remove a virtial machines
-  run <name>            run the virtial machine (background)
-  run -g <name>         run the virtial machine (gui)
-  kill <name>           kill a virtial machine
-  killall               kill all virtial machines
-
-  ssh <name>            ssh to a virtial machine shell
-  stop <name>           ssh to power a virtial machine
-  stopall               ssh to power off all a virtial machine
-
-  help
-' "$0"
-}
-
 cmd_list() {
   cmd_check_scheme
 
@@ -398,7 +371,7 @@ cmd_list() {
 
   local VM_PATH
   eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
-  find "$VM_PATH" -type d -name 'vm-*' -printf '%P\n' | cut -c3-
+  find "$VM_PATH" -type d -name 'vm-*' -printf '%P\n' | cut -c4-
 }
 
 cmd_create() {
@@ -480,6 +453,9 @@ run a virtual machine.
 
   local VM_PATH
   eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
 
   # 虚拟机文件夹
   local vm_dir="$VM_PATH/vm-$name"
@@ -583,15 +559,22 @@ run a virtual machine.
     return 1
   fi
 
-  # 确定 qemu 参数
+  # 图形界面参数
   local qemu_args=()
   if [ "$with_graphic" != "1" ]; then
     qemu_args+=("-nographic")
   fi
+
+  # 名称参数
+  qemu_args+=("-name" "${VM_UUID}-vm-${name}")
+
+  # 内核配置参数
   qemu_args+=(
     "-kernel" "$VM_PATH/vmlinuz"
     "-initrd" "$VM_PATH/initramfs.img"
   )
+
+  # 磁盘配置参数
   qemu_args+=(
     "-drive" "file=$VM_PATH/kernel-modules.ext4.img,format=raw,index=0,media=disk,cache=unsafe"
   )
@@ -600,6 +583,8 @@ run a virtual machine.
       "-drive" "file=$vm_dir/disk-${disk_id_list[$i]}.qcow2,format=qcow2,index=$((i+1)),media=disk,if=virtio"
     )
   done
+
+  # 网络参数
   qemu_args+=(
     "-net" "user,hostfwd=tcp::$ssh_port-:22"
     "-net" "nic"
@@ -611,6 +596,36 @@ run a virtual machine.
     -m 2048 \
     -smp 4,sockets=4,cores=1,threads=1 \
     "${qemu_args[@]}"
+}
+
+
+
+cmd_help(){
+  printf 'Usage: %s COMMAND
+Virtial machines manager.
+Require the SCHEME variable, which is the path of the scheme file
+
+Commands:
+  scheme                print the scheme format help
+  kernel                list supported kernels
+
+  build                 build system virtual disk image
+
+  list                  list all virtial machines
+  create <name>         create a new virtial machine
+  remove <name>         remove a virtial machines
+
+  run <name>            run the virtial machine (background)
+  run -g <name>         run the virtial machine (gui)
+  kill <name>           kill a virtial machine
+  killall               kill all virtial machines
+
+  ssh <name>            ssh to a virtial machine shell
+  stop <name>           ssh to power a virtial machine
+  stopall               ssh to power off all a virtial machine
+
+  help
+' "$0"
 }
 
 main(){
