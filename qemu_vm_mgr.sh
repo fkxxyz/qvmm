@@ -3,6 +3,7 @@ set -e
 
 SHELLDIR="$(dirname "$(readlink -f "$0")")"
 
+declare -A vm_status
 
 if [ "$UID" == "0" ]; then
   if [ "$1" != "mkfs" ]; then
@@ -98,20 +99,24 @@ cmd_kernel_make() {
   # 创建模块的磁盘镜像
   local modules_size
   modules_size="$(du -s "$tmp_modules" | cut -d $'\t' -f 1)"
-  rm -f "$dist/kernel-modules.ext4.img"
-  qemu-img create -f raw "$dist/kernel-modules.ext4.img" "$(printf '%.0f' "$((modules_size*8/7))")K"
-  mkfs.ext4 -F -O ^has_journal "$dist/kernel-modules.ext4.img" >/dev/null
+  rm -f "$dist/kernel-modules.ext4.qcow2"
+  qemu-img create -f qcow2 "$dist/kernel-modules.ext4.qcow2" "$((modules_size*5))K"
+  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+  local nbd_device
+  nbd_device="$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$dist/kernel-modules.ext4.qcow2")"
+  sudo mkfs.ext4 -F -O ^has_journal "$nbd_device" >/dev/null
 
   # 复制模块到磁盘镜像
   local tmp_modules_mnt
   tmp_modules_mnt="$(mktemp -d /tmp/qemu_vm_tmp_mnt_XXXXXXX)"
   sudo bash -c "
-    mount -t ext4 '$dist/kernel-modules.ext4.img' '$tmp_modules_mnt'
+    mount -t ext4 '$nbd_device' '$tmp_modules_mnt'
     cp -r '$tmp_modules/modules/'* '$tmp_modules_mnt'
     umount '$tmp_modules_mnt'
     exit
   "
   rm -rf "$tmp_modules_mnt"
+  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "$nbd_device"
 
   # 生成 rootfs 根目录
   modules=(
@@ -168,8 +173,6 @@ cmd_mkfs() {
 
 cmd_build(){
   cmd_check_scheme
-  
-  # TODO 检查是否在运行
 
   # 加载方案
   local scheme_json
@@ -184,10 +187,32 @@ cmd_build(){
   VM_KERNEL_ID="$(jq -r '.kernel' <<< "$scheme_json")"
   local VM_PATH
   eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
   local VM_INSTALLER
   eval "VM_INSTALLER=\"$(jq -r '.installer' <<< "$scheme_json")\""
 
+  # 确保没有运行的机器
+  get_status "$VM_PATH" "$VM_UUID"
+  local running_list=()
+  local name
+  for name in "${vm_list[@]}"; do
+    if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
+      running_list+=("$name")
+    fi
+  done
+  if [ "${#running_list[@]}" != "0" ]; then
+    echo "following machines are running. please stop or kill them first:"
+    for name in "${vm_list[@]}"; do
+      printf '  %s\n' "$name"
+    done
+    return 1
+  fi
+
   mkdir -p "$VM_PATH"
+
+  # 删除所有虚拟机的内核模块磁盘的快照
+  find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
 
   # 建立 kernel 和 initramfs
   cmd_kernel_make "$VM_PATH" "$VM_KERNEL_ID"
@@ -369,9 +394,36 @@ cmd_list() {
   local scheme_json
   scheme_json="$(cat "$SCHEME")"
 
+  # 获取方案变量
   local VM_PATH
   eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
-  find "$VM_PATH" -type d -name 'vm-*' -printf '%P\n' | cut -c4-
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 获取状态
+  get_status "$VM_PATH" "$VM_UUID"
+
+  # 确保有机器
+  if [ "${#vm_list[@]}" == "0" ]; then
+    echo "no virtual machines" >&2
+    return
+  fi
+
+  # 列表
+  printf '%-12s%8s%8s%8s\n' "VM Name" "Status" "Pid" "Port"
+  local name status
+  for name in "${vm_list[@]}"; do
+    if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
+      status="running"
+    else
+      status="stopped"
+    fi
+    printf '%-12s%8s%8s%8s\n' \
+      "${name}" \
+      "${status}" \
+      "${vm_status["pid-vm-${name}"]}" \
+      "${vm_status["port-vm-${name}"]}"
+  done
 }
 
 cmd_create() {
@@ -397,8 +449,167 @@ cmd_create() {
   mkdir "$vm_dir"
 }
 
-cmd_remove() {
+cmd_kill() {
+  local help_msg="Usage: $0 kill [-signal] <name>
+terminate a virtual machine process.
+
+       -signal     same as \"kill\" command
+"
+  kill_args=()
+  local i flag
+  for ((i = 1; i <= "$#"; i++)); do
+    flag="${*:${i}:1}"
+    if [ "${flag:0:1}" != "-" ]; then
+      break
+    fi
+    kill_args+=("$flag")
+  done
+  shift "$((i-1))"
+
+  # $1 name
+  local name="$1"
+  test "$name"
+
   cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否已运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  kill "${kill_args[@]}" "${vm_status["pid-vm-${name}"]}"
+}
+
+cmd_killall() {
+  local help_msg="Usage: $0 killall [-signal]
+terminate all virtual machine process.
+
+       -signal     same as \"kill\" command
+"
+  kill_args=()
+  local i flag
+  for ((i = 1; i <= "$#"; i++)); do
+    flag="${*:${i}:1}"
+    if [ "${flag:0:1}" != "-" ]; then
+      break
+    fi
+    kill_args+=("$flag")
+  done
+  shift "$((i-1))"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 获取所有已运行的 pid
+  get_status "$VM_PATH" "$VM_UUID"
+  local name
+  local pids=()
+  for name in "${vm_list[@]}"; do
+    if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
+      pids+=("${vm_status["pid-vm-${name}"]}")
+    fi
+  done
+
+  if [ "${#pids[@]}" == "0" ]; then
+    return
+  fi
+
+  kill "${kill_args[@]}" "${pids[@]}"
+}
+
+cmd_remove() {
+  local help_msg="Usage: $0 remove [-f] <name>
+remove a virtual machine.
+
+       -f force remove (stop if running)
+       -y no confirm
+       -h help.
+"
+  local OPTARG OPTIND
+  local force noconfirm
+  while getopts ":fyh" opt; do
+    case "${opt}" in
+      f)
+        force=1
+        ;;
+      y)
+        noconfirm=1
+        ;;
+      h)
+        echo "$help_msg" >&2
+        return
+        ;;
+      \?)
+        echo "$help_msg" >&2
+        return 1
+        ;;
+    esac
+  done
+  shift $((OPTIND -1))
+
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 虚拟机文件夹
+  local vm_dir="$VM_PATH/vm-$name"
+  if [ ! -d "$vm_dir" ]; then
+    echo "no such virtual machine: $name" >&2
+    return 1
+  fi
+
+  # 检查是否已运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
+    if [ "$force" != "1" ]; then
+      echo "virtual machine is running: $name" >&2
+      return 1
+    fi
+    kill -9 "${vm_status["pid-vm-${name}"]}"
+  fi
+
+  # 确认移除
+  if [ "$noconfirm" != "1" ]; then
+    local input
+    read -r -p "The data of this virtual machine will be removed. Are you sure? [Y/n] " input
+    if [[ ! "$input" =~ ^[yY]?$ ]]; then
+      return 1
+    fi
+  fi
+
+  # 移除虚拟机
+  rm -rf "$vm_dir"
 }
 
 cmd_get_free_port(){
@@ -411,6 +622,48 @@ cmd_get_free_port(){
     port=$((port+1))
   done
   echo $port
+}
+
+get_status() {
+  # $1 虚拟机的磁盘总路径
+  # $2 方案的uuid
+  local vm_path="$1"
+  local vm_uuid="$2"
+  vm_list=()
+  # vm_list 为数组，所有虚拟机的名字
+  # vm_status 为 map，为所有虚拟机的状态
+  #   path-vm-xxx: 路径状态，0 不存在，1 存在
+  #   status-vm-xxx: 运行状态，0 未运行，1 正在运行
+  #   pid-vm-xxx: 运行状态，0 未运行，其它 进程的pid
+  #   port-vm-xxx: ssh端口号，0 未运行，其它 ssh的端口号
+  local line name pid port
+
+  # 获取所有已运行的
+  while IFS='' read -r line; do
+    name="$(sed -E "s/.*${vm_uuid}-vm-([^[:space:]]+) .*/\1/g" <<< "$line")"
+    pid="$(cut -d' ' -f1 <<< "$line")"
+    port="$(sed -E 's/.*,hostfwd=tcp::([[:digit:]]+)-:22 .*/\1/g' <<< "$line")"
+    vm_status["status-vm-${name}"]=1
+    vm_status["pid-vm-${name}"]="$pid"
+    vm_status["port-vm-${name}"]="$port"
+    vm_list+=("$name")
+  done < <(pgrep -fa "$vm_uuid")
+
+  # 获取所有路径存在的
+  while IFS='' read -r name; do
+    vm_status["path-vm-${name}"]=1
+    if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+      vm_status["status-vm-${name}"]=0
+      vm_list+=("$name")
+    fi
+  done < <(find "$vm_path" -type d -name 'vm-*' -printf '%P\n' | cut -c4-)
+
+  # 将已运行的路径不存在的标记为路径不存在
+  for name in "${vm_list[@]}"; do
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      vm_status["path-vm-${name}"]=0
+    fi
+  done
 }
 
 cmd_run() {
@@ -439,8 +692,6 @@ run a virtual machine.
   done
   shift $((OPTIND -1))
 
-  # TODO 检查是否已运行
-
   # $1 name
   local name="$1"
   test "$name"
@@ -450,12 +701,17 @@ run a virtual machine.
   # 加载方案
   local scheme_json
   scheme_json="$(cat "$SCHEME")"
-
   local VM_PATH
   eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
-
   local VM_UUID
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否已运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
+    echo "virtual machine is already running: $name" >&2
+    return 1
+  fi
 
   # 虚拟机文件夹
   local vm_dir="$VM_PATH/vm-$name"
@@ -483,6 +739,12 @@ run a virtual machine.
 
   # 清理所有的 nbd 设备
   "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+
+  # 确保内核模块的磁盘的快照存在
+  if [ ! -f "$vm_dir/kernel-modules.ext4.qcow2" ]; then
+    echo "build snapshot: $vm_dir/kernel-modules.ext4.qcow2"
+    qemu-img create -f qcow2 -b "$VM_PATH/kernel-modules.ext4.qcow2" -F qcow2 "$vm_dir/kernel-modules.ext4.qcow2"
+  fi
 
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     local disk_path="$vm_dir/disk-${disk_id_list[$i]}.qcow2"
@@ -576,7 +838,7 @@ run a virtual machine.
 
   # 磁盘配置参数
   qemu_args+=(
-    "-drive" "file=$VM_PATH/kernel-modules.ext4.img,format=raw,index=0,media=disk,cache=unsafe"
+    "-drive" "file=$vm_dir/kernel-modules.ext4.qcow2,format=qcow2,index=0,media=disk"
   )
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     qemu_args+=(

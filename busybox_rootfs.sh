@@ -1,6 +1,12 @@
 #!/bin/bash
 set -e
 
+cmd_print_rcS() {
+  printf '#!/bin/sh
+mount -a
+echo "Hello, I am busybox."
+'
+}
 
 cmd_print_inittab() {
   printf '%s' '# /etc/inittab init(8) configuration for BusyBox
@@ -54,7 +60,7 @@ cmd_install_rootfs(){
   mkdir -p "$rootfs"
   (
     cd "$rootfs"
-    mkdir -p usr/{bin,lib,local} etc dev proc sys tmp var run
+    mkdir -p usr/{bin,lib/modules,local} etc dev proc sys tmp var run
     ln -s lib usr/lib64
     ln -s bin usr/sbin
     ln -s usr/bin bin
@@ -97,9 +103,7 @@ cmd_build() {
   cmd_install_rootfs "$rootfs"
   cmd_install_busybox "$rootfs/usr/bin"
   install -Dm644 /dev/stdin "$rootfs/etc/inittab" < <(cmd_print_inittab)
-  install -Dm755 /dev/stdin "$rootfs/etc/init.d/rcS" < <(
-    printf '#!/bin/sh\necho "Hello, I am busybox."\n'
-  )
+  install -Dm755 /dev/stdin "$rootfs/etc/init.d/rcS" < <(cmd_print_rcS)
 }
 
 cmd_help(){
