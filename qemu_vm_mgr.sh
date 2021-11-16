@@ -41,11 +41,16 @@ mount -t tmpfs -o nodev,nosuid,noexec shm /dev/shm
 set -- $(cat /proc/cmdline)
 
 echo "loading modules ..."
+
+# block & filesystem
 modprobe virtio_pci
 modprobe virtio_blk
+modprobe ahci
 modprobe sd_mod
 modprobe ext4
 modprobe crc32c_generic
+
+# keyboard
 #modprobe atkbd
 #modprobe libps2
 #modprobe i8042
@@ -53,8 +58,14 @@ modprobe crc32c_generic
 echo "prepare switch_root ..."
 mkdir -p /new_root
 mount -t ext4 /dev/vda1 /new_root
-while [ ! -x /new_root/sbin/init ]; do
-  echo "Error: no /new_root/sbin/init" >&2
+mkdir -p /new_root/lib/modules
+while [ ! -b /dev/sda ]; do
+  echo "Error: no /dev/sda" >&2
+  ash
+done
+mount -t ext4 -o ro /dev/sda /new_root/lib/modules
+while [ ! -x /new_root/sbin/init ] && [ ! -h /new_root/sbin/init ]; do
+  echo "Error: no init" >&2
   ash
 done
 
@@ -66,6 +77,38 @@ mount -o bind /dev /new_root/dev
 echo "switch_root ..."
 exec switch_root /new_root /sbin/init
 '
+}
+
+cmd_build_initramfs() {
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 从方案读取公共配置
+  local VM_KERNEL_ID
+  VM_KERNEL_ID="$(jq -r '.kernel' <<< "$scheme_json")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+
+  NO_BUILD_KERNEL_MODULES_DISK=1 cmd_kernel_make "$VM_PATH" "$VM_KERNEL_ID"
+}
+
+cmd_build_kernel() {
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 从方案读取公共配置
+  local VM_KERNEL_ID
+  VM_KERNEL_ID="$(jq -r '.kernel' <<< "$scheme_json")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+
+  cmd_kernel_make "$VM_PATH" "$VM_KERNEL_ID"
 }
 
 cmd_kernel_make() {
@@ -82,7 +125,7 @@ cmd_kernel_make() {
   fi
 
   # 创建镜像
-  kernel_image_tag="qemu-kernel/$id:latest"
+  local kernel_image_tag="qemu-kernel/$id:latest"
   docker image build -t "$kernel_image_tag" - < "${SHELLDIR}/kernel/${id}.Dockerfile"
 
   # 从镜像中复制出内核和模块
@@ -96,36 +139,45 @@ cmd_kernel_make() {
   docker container cp "${container}:/lib/modules" "$tmp_modules"
   docker container rm "$container"
 
-  # 创建模块的磁盘镜像
-  local modules_size
-  modules_size="$(du -s "$tmp_modules" | cut -d $'\t' -f 1)"
-  rm -f "$dist/kernel-modules.ext4.qcow2"
-  qemu-img create -f qcow2 "$dist/kernel-modules.ext4.qcow2" "$((modules_size*5))K"
-  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
-  local nbd_device
-  nbd_device="$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$dist/kernel-modules.ext4.qcow2")"
-  sudo mkfs.ext4 -F -O ^has_journal "$nbd_device" >/dev/null
+  if [ "$NO_BUILD_KERNEL_MODULES_DISK" != "1" ]; then
+    # 创建模块的磁盘镜像
+    local modules_size
+    modules_size="$(du -s "$tmp_modules" | cut -d $'\t' -f 1)"
+    rm -f "$dist/kernel-modules.ext4.qcow2"
+    qemu-img create -f qcow2 "$dist/kernel-modules.ext4.qcow2" "$((modules_size*5))K"
+    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+    local nbd_device
+    nbd_device="$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$dist/kernel-modules.ext4.qcow2")"
+    sudo mkfs.ext4 -F -O ^has_journal "$nbd_device" >/dev/null
 
-  # 复制模块到磁盘镜像
-  local tmp_modules_mnt
-  tmp_modules_mnt="$(mktemp -d /tmp/qemu_vm_tmp_mnt_XXXXXXX)"
-  sudo bash -c "
-    mount -t ext4 '$nbd_device' '$tmp_modules_mnt'
-    cp -r '$tmp_modules/modules/'* '$tmp_modules_mnt'
-    umount '$tmp_modules_mnt'
-    exit
-  "
-  rm -rf "$tmp_modules_mnt"
-  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "$nbd_device"
+    # 复制模块到磁盘镜像
+    local tmp_modules_mnt
+    tmp_modules_mnt="$(mktemp -d /tmp/qemu_vm_tmp_mnt_XXXXXXX)"
+    sudo bash -c "
+      mount -t ext4 '$nbd_device' '$tmp_modules_mnt'
+      cp -r '$tmp_modules/modules/'* '$tmp_modules_mnt'
+      umount '$tmp_modules_mnt'
+      exit
+    "
+    rm -rf "$tmp_modules_mnt"
+    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "$nbd_device"
+  fi
 
-  # 生成 rootfs 根目录
+  # 生成 initramfs.img
   modules=(
     virtio_pci
       virtio_ring
       virtio
     virtio_blk
     sd_mod
+      scsi_mod
       t10-pi
+        crc-t10dif
+          crct10dif_common
+    ahci
+      libahci
+      libata
+        scsi_mod
     ext4
       mbcache
       jbd2
@@ -135,7 +187,9 @@ cmd_kernel_make() {
   tmp_rootfs="$(mktemp -d /tmp/qemu_vm_tmp_rootfs_XXXXXXX)"
   "$SHELLDIR/busybox_rootfs.sh" install_rootfs "$tmp_rootfs"
   "$SHELLDIR/busybox_rootfs.sh" install_busybox "$tmp_rootfs/usr/bin"
+  "$SHELLDIR/busybox_rootfs.sh" install_zstd "$tmp_rootfs"
   "$SHELLDIR/initramfs.sh" install_modules "$tmp_modules/modules" "$tmp_rootfs" "${modules[@]}"
+  find "$tmp_rootfs/lib/modules" -type f -name '*.zst' -exec zstd -d --rm {} \;
   install -Dm755 /dev/stdin "$tmp_rootfs/init" < <(cmd_print_initramfs_init)
   "$SHELLDIR/initramfs.sh" make "$tmp_rootfs" "$dist/initramfs.img"
   rm -rf "$tmp_rootfs"
@@ -203,7 +257,7 @@ cmd_build(){
   done
   if [ "${#running_list[@]}" != "0" ]; then
     echo "following machines are running. please stop or kill them first:"
-    for name in "${vm_list[@]}"; do
+    for name in "${running_list[@]}"; do
       printf '  %s\n' "$name"
     done
     return 1
@@ -352,6 +406,13 @@ cmd_build(){
   # 安装 rootfs
   # shellcheck disable=SC2086
   sudo $VM_INSTALLER
+
+  # 检查 init 程序
+  if [ ! -x "${ROOTFS}/sbin/init" ] && [ ! -h "${ROOTFS}/sbin/init" ]; then
+    echo "no init file in rootfs. please check installer script." >&2
+    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+    return 1
+  fi
 
   # 写入 fstab
   sudo install -Dm644 /dev/stdin "${ROOTFS}/etc/fstab" <<< "$fstab_str"
@@ -630,6 +691,9 @@ get_status() {
   local vm_path="$1"
   local vm_uuid="$2"
   vm_list=()
+  if [ ! -d "$vm_path" ]; then
+    return
+  fi
   # vm_list 为数组，所有虚拟机的名字
   # vm_status 为 map，为所有虚拟机的状态
   #   path-vm-xxx: 路径状态，0 不存在，1 存在

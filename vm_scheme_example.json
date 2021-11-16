@@ -1,8 +1,8 @@
 {
-  "name": "home-cloud-box",
+  "name": "busybox",
   "uuid": "253f6ed1-4cf4-4c68-82d7-92906ba11e94",
   "kernel": "alpine",
-  "path": "$HOME/.cache/qemu-vm",
+  "path": "$HOME/.cache/qemu-vm-busybox",
   "installer": "\"$SHELLDIR/busybox_rootfs.sh\" build \"${ROOTFS}\"",
   "disks": [
     {

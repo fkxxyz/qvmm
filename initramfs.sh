@@ -46,7 +46,7 @@ cmd_install_modules(){
     regex_mod="${regex_mod}\\|${mod}"
   done
   # shellcheck disable=SC2185
-  (cd "$src_modules"; find -type f -regex ".*/\\($regex_mod\\)\\.ko\\(\\..\+\\)?") | xargs -i \
+  (cd "$src_modules"; find -type f -regex ".*/\\($regex_mod\\)\\.ko\\(\\..+\\)?") | xargs -i \
     install -Dm644 "$src_modules/{}" "$rootfs/lib/modules/{}"
 }
 

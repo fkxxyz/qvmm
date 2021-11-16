@@ -1,0 +1,39 @@
+{
+  "name": "debian-sshd",
+  "uuid": "123a85a0-6901-4264-9d27-81f32cc3c156",
+  "kernel": "debian",
+  "path": "$HOME/.cache/qemu-vm-debian-sshd",
+  "installer": "\"$SHELLDIR/vm_sshd_rootfs.sh\" build debian \"${ROOTFS}\"",
+  "disks": [
+    {
+      "id": "system",
+      "size": "2G",
+      "system": true,
+      "partitions": [
+        {
+          "fs_type": "ext4",
+          "size": "full",
+          "mount_point": "/"
+        }
+      ]
+    },
+    {
+      "id": "data",
+      "size": "16G",
+      "system": false,
+      "partitions": [
+        {
+          "fs_type": "ext4",
+          "size": "8G",
+          "mount_point": "/home"
+        },
+        {
+          "fs_type": "ext4",
+          "size": "full",
+          "mount_point": "/var/lib/docker"
+        }
+      ]
+    }
+  ]
+}
+

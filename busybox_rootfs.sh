@@ -3,7 +3,14 @@ set -e
 
 cmd_print_rcS() {
   printf '#!/bin/sh
+
+# mount devices
 mount -a
+
+# create devices
+echo "/sbin/mdev" > /proc/sys/kernel/hotplug
+mdev -s
+
 echo "Hello, I am busybox."
 '
 }
@@ -95,6 +102,39 @@ cmd_install_busybox(){
   "$bin/busybox" --list | grep -v '^busybox$' | xargs -I {} ln -s busybox "$bin/{}"
 }
 
+cmd_install_zstd(){
+  # 安装 zstd 到 rootfs
+  # $1 目标 rootfs
+  rootfs="$1"
+  [ "$rootfs" ] || return 1
+
+  # 确保 alpine 镜像存在
+  local alpine_tag="alpine:latest"
+  if ! docker image inspect "$alpine_tag" >/dev/null 2>&1; then
+    docker pull "$alpine_tag"
+  fi
+
+  # 创建包含 zstd 的镜像
+  local image_tag="alpine-zstd:latest"
+  docker image build -t "$image_tag" - <<< "
+FROM alpine:latest
+RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.bfsu.edu.cn/g' /etc/apk/repositories
+RUN apk update
+RUN apk add zstd
+entrypoint [ \"/usr/bin/zstd\" ]
+"
+
+  # 从镜像中复制出 zstd 二进制及其依赖
+  local container
+  container="busybox_tmp_container_$(date '+%F-%H-%M-%S-%N')"
+  docker container create --name "$container" "$image_tag" ''
+  mkdir -p "$rootfs/usr/bin"
+  docker container cp "${container}:/usr/bin/zstd" "$rootfs/usr/bin/zstd"
+  mkdir -p "$rootfs/lib"
+  docker container cp "${container}:/lib/ld-musl-x86_64.so.1" "$rootfs/lib/ld-musl-x86_64.so.1"
+  docker container rm "$container"
+}
+
 cmd_build() {
   # 构建 busybox 系统
   # $1 目标 rootfs
@@ -102,6 +142,7 @@ cmd_build() {
   [ "$rootfs" ] || return 1
   cmd_install_rootfs "$rootfs"
   cmd_install_busybox "$rootfs/usr/bin"
+  cmd_install_zstd "$rootfs"
   install -Dm644 /dev/stdin "$rootfs/etc/inittab" < <(cmd_print_inittab)
   install -Dm755 /dev/stdin "$rootfs/etc/init.d/rcS" < <(cmd_print_rcS)
 }
