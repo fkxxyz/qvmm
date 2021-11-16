@@ -869,18 +869,22 @@ get_status() {
 }
 
 cmd_run() {
-  local help_msg="Usage: $0 run [-g] <name>
+  local help_msg="Usage: $0 run [-g] [-m <mem size>] <name>
 run a virtual machine.
 
-       -g with graphic
-       -h help.
+       -g           with graphic
+       -m <size>    memory size
+       -h           help.
 "
   local OPTARG OPTIND
-  local with_graphic
-  while getopts ":gh" opt; do
+  local with_graphic memory_size
+  while getopts ":gm:h" opt; do
     case "${opt}" in
       g)
         with_graphic=1
+        ;;
+      m)
+        memory_size="$OPTARG"
         ;;
       h)
         echo "$help_msg" >&2
@@ -907,6 +911,12 @@ run a virtual machine.
   eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
   local VM_UUID
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+  local VM_MEMORY
+  VM_MEMORY="$(jq -r '.memory' <<< "$scheme_json")"
+
+  if [ ! "$memory_size" ]; then
+    memory_size="$VM_MEMORY"
+  fi
 
   # 检查是否已运行
   get_status "$VM_PATH" "$VM_UUID"
@@ -1057,9 +1067,21 @@ run a virtual machine.
   # 启动虚拟机
   qemu-system-x86_64 \
     -machine pc-q35-5.1,accel=kvm \
-    -m 2048 \
+    -m "$memory_size" \
     -smp 4,sockets=4,cores=1,threads=1 \
-    "${qemu_args[@]}"
+    "${qemu_args[@]}" &
+  local qemu_pid="$!"
+
+  # 等待 0.5 秒，如果虚拟机进程不存在则报错
+  sleep 0.5
+  if [ ! -d "/proc/$qemu_pid" ]; then
+    return 1
+  fi
+
+  # 未指定 -g ，需要 reset
+  if [ "$with_graphic" != "1" ]; then
+    reset
+  fi
 }
 
 cmd_stop() {

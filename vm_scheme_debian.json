@@ -1,6 +1,7 @@
 {
   "name": "debian-sshd",
   "uuid": "123a85a0-6901-4264-9d27-81f32cc3c156",
+  "memory": 1024,
   "kernel": "debian",
   "path": "$HOME/.cache/qemu-vm-debian-sshd",
   "installer": "\"$SHELLDIR/vm_sshd_rootfs.sh\" build debian \"${ROOTFS}\"",

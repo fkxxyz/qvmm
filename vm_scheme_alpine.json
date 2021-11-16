@@ -1,6 +1,7 @@
 {
   "name": "alpine-sshd",
   "uuid": "5883c5b7-204d-46e1-8e18-7db45663ef4f",
+  "memory": 1024,
   "kernel": "alpine",
   "path": "$HOME/.cache/qemu-vm-alpine-sshd",
   "installer": "\"$SHELLDIR/vm_sshd_rootfs.sh\" build alpine \"${ROOTFS}\"",
