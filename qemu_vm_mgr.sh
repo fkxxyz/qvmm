@@ -487,6 +487,144 @@ cmd_list() {
   done
 }
 
+cmd_call_ssh() {
+  # 调用 ssh
+  # $1 vm_path
+  # $2 ssh_port
+  # $3 cmd
+  # $* other_args
+  local vm_path="$1"
+  local ssh_port="$2"
+  shift 2
+  local cmd="$1"
+  shift || true
+  local other_args=("$@")
+  local ssh_args=()
+  if [ "$cmd" ]; then
+    ssh_args+=("-o" "RemoteCommand=$cmd")
+  fi
+  ssh_args+=("${other_args[@]}")
+  ssh \
+      -i "$vm_path/id_rsa" \
+      -o StrictHostKeyChecking=no \
+      -o UserKnownHostsFile="$vm_path/known_hosts" \
+      -p "$ssh_port" \
+      "${ssh_args[@]}" \
+      "root@127.0.0.1"
+}
+
+cmd_ssh() {
+  # 远程连接虚拟机
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 获取方案变量
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否已经运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  # 获取到 ssh 端口
+  local ssh_port="${vm_status["port-vm-${name}"]}"
+
+  # 执行连接
+  cmd_call_ssh "$VM_PATH" "$ssh_port"
+}
+
+cmd_ssh_cmd() {
+  # 远程执行一个命令
+  # $1 name
+  # $2 cmd
+  local name="$1"
+  test "$name"
+  local cmd="$2"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 获取方案变量
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否已经运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  # 获取到 ssh 端口
+  local ssh_port="${vm_status["port-vm-${name}"]}"
+
+  # 执行命令
+  cmd_call_ssh "$VM_PATH" "$ssh_port" "$cmd"
+}
+
+cmd_ssh_cmd_t() {
+  # 远程执行一个命令
+  # $1 name
+  # $2 cmd
+  local name="$1"
+  test "$name"
+  local cmd="$2"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 获取方案变量
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否已经运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  # 获取到 ssh 端口
+  local ssh_port="${vm_status["port-vm-${name}"]}"
+
+  # 执行命令
+  cmd_call_ssh "$VM_PATH" "$ssh_port" "$cmd" -tt -q
+}
+
 cmd_create() {
   # $1 name
   local name="$1"
@@ -924,6 +1062,67 @@ run a virtual machine.
     "${qemu_args[@]}"
 }
 
+cmd_stop() {
+  # 远程连接虚拟机
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 获取方案变量
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否已经运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  # 获取到 ssh 端口
+  local ssh_port="${vm_status["port-vm-${name}"]}"
+
+  # 执行连接
+  cmd_call_ssh "$VM_PATH" "$ssh_port" 'poweroff &'
+}
+
+cmd_stopall() {
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 获取方案变量
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 获取所有机器状态
+  get_status "$VM_PATH" "$VM_UUID"
+
+  # 对所有机器执行 poweroff
+  local ssh_port
+  for name in "${vm_list[@]}"; do
+    if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
+      ssh_port="${vm_status["port-vm-${name}"]}"
+      cmd_call_ssh "$VM_PATH" "$ssh_port" 'poweroff &'
+    fi
+  done
+}
 
 
 cmd_help(){
@@ -947,6 +1146,8 @@ Commands:
   killall               kill all virtial machines
 
   ssh <name>            ssh to a virtial machine shell
+  ssh_cmd <name>        ssh to execute a command
+  ssh_cmd_t <name>      ssh to execute a command with tty
   stop <name>           ssh to power a virtial machine
   stopall               ssh to power off all a virtial machine
 
