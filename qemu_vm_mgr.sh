@@ -907,6 +907,8 @@ run a virtual machine.
   # 加载方案
   local scheme_json
   scheme_json="$(cat "$SCHEME")"
+  local VM_NAME
+  VM_NAME="$(jq -r '.name' <<< "$scheme_json")"
   local VM_PATH
   eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
   local VM_UUID
@@ -1040,7 +1042,7 @@ run a virtual machine.
   fi
 
   # 名称参数
-  qemu_args+=("-name" "${VM_UUID}-vm-${name}")
+  qemu_args+=("-name" "${VM_NAME}-${VM_UUID}-vm-${name}")
 
   # 内核配置参数
   qemu_args+=(
@@ -1082,6 +1084,42 @@ run a virtual machine.
   if [ "$with_graphic" != "1" ]; then
     reset
   fi
+}
+
+cmd_cmdline() {
+  # 获取 qemu 的参数
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 获取方案变量
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否已经运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  # 获取到 pid
+  local pid="${vm_status["pid-vm-${name}"]}"
+
+  # 获取到 cmdline
+  tr '\0' ' ' < "/proc/${pid}/cmdline" | sed -e 's/ -/ \\\n  -/g' -e '$s/ $/\n/g'
 }
 
 cmd_stop() {
