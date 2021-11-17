@@ -58,12 +58,23 @@ modprobe crc32c_generic
 echo "prepare switch_root ..."
 mkdir -p /new_root
 mount -t ext4 /dev/vda1 /new_root
+
+echo "prepare /lib/modules ..."
 mkdir -p /new_root/lib/modules
 while [ ! -b /dev/sda ]; do
   echo "Error: no /dev/sda" >&2
   ash
 done
-mount -t ext4 -o ro /dev/sda /new_root/lib/modules
+mount -t ext4 /dev/sda /new_root/lib/modules
+
+echo "prepare hostname ..."
+if grep -Eq "(^|.*[[:space:]])systemd\\.hostname=" "/proc/cmdline"; then
+  mkdir -p /new_root/etc
+  sed -nE "s/(^|.*[[:space:]])systemd\\.hostname=([^[:space:]]*).*/\\2/;p" "/proc/cmdline" > "/new_root/etc/hostname"
+  hostname -F "/new_root/etc/hostname"
+fi
+
+echo "prepare init ..."
 while [ ! -x /new_root/sbin/init ] && [ ! -h /new_root/sbin/init ]; do
   echo "Error: no init" >&2
   ash
@@ -226,6 +237,10 @@ cmd_mkfs() {
 }
 
 cmd_build(){
+  # 构建磁盘镜像
+  # $1 script
+  local SCRIPT="$1"
+
   cmd_check_scheme
 
   # 加载方案
@@ -374,7 +389,7 @@ cmd_build(){
 
   # 生成 fstab 配置
   local fstab_str
-  fstab_str='/dev/sda /lib/modules ext4 ro,relatime 0 2
+  fstab_str='/dev/sda /lib/modules ext4 rw,relatime 0 2
 '
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     # 从方案读取到所有的分区配置
@@ -549,6 +564,48 @@ cmd_ssh() {
   cmd_call_ssh "$VM_PATH" "$ssh_port"
 }
 
+cmd_scp(){
+  # $1 name
+  local name="$1"
+  test "$name"
+  shift 1
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 获取方案变量
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否已经运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  # 获取到 ssh 端口
+  local ssh_port="${vm_status["port-vm-${name}"]}"
+
+  # 调用 scp
+  scp \
+      -r \
+      -i "$VM_PATH/id_rsa" \
+      -o StrictHostKeyChecking=no \
+      -o UserKnownHostsFile="$VM_PATH/known_hosts" \
+      -P "$ssh_port" \
+      "$@"
+}
+
 cmd_ssh_cmd() {
   # 远程执行一个命令
   # $1 name
@@ -646,6 +703,86 @@ cmd_create() {
     return 1
   fi
   mkdir "$vm_dir"
+}
+
+cmd_exist() {
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+
+  # 虚拟机文件夹
+  local vm_dir="$VM_PATH/vm-$name"
+  if [ -d "$vm_dir" ]; then
+    printf '1\n'
+  else
+    printf '0\n'
+  fi
+}
+
+cmd_isrunning() {
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否存在
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+  fi
+
+  # 输出是否运行
+  printf '%d\n' "${vm_status["status-vm-${name}"]}"
+}
+
+cmd_pid() {
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否已运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  printf '%d\n' "${vm_status["pid-vm-${name}"]}"
 }
 
 cmd_kill() {
@@ -869,7 +1006,7 @@ get_status() {
 }
 
 cmd_run() {
-  local help_msg="Usage: $0 run [-g] [-m <mem size>] <name>
+  local help_msg="Usage: $0 run [-g] [-m <mem size>] <name> [kernel argument]
 run a virtual machine.
 
        -g           with graphic
@@ -901,6 +1038,9 @@ run a virtual machine.
   # $1 name
   local name="$1"
   test "$name"
+
+  # $2 kernel_argument
+  local kernel_argument="$2"
 
   cmd_check_scheme
 
@@ -1050,6 +1190,17 @@ run a virtual machine.
     "-initrd" "$VM_PATH/initramfs.img"
   )
 
+  # 内核参数
+  if [ "$kernel_argument" ]; then
+    qemu_args+=(
+      "-append" "$kernel_argument"
+    )
+  else
+    qemu_args+=(
+      "-append" "systemd.hostname=${name}"
+    )
+  fi
+
   # 磁盘配置参数
   qemu_args+=(
     "-drive" "file=$vm_dir/kernel-modules.ext4.qcow2,format=qcow2,index=0,media=disk"
@@ -1198,10 +1349,12 @@ Commands:
 
   list                  list all virtial machines
   create <name>         create a new virtial machine
+  exist <name>          the virtial machine exists
   remove <name>         remove a virtial machines
 
   run <name>            run the virtial machine (background)
   run -g <name>         run the virtial machine (gui)
+  pid <name>            get a virtial machine pid
   kill <name>           kill a virtial machine
   killall               kill all virtial machines
 
