@@ -7,7 +7,7 @@ declare -A vm_status
 
 if [ "$UID" == "0" ]; then
   if [ "$1" != "mkfs" ]; then
-    echo "not allowed" >&2
+    echo "not allowed execution as root" >&2
     exit 1
   fi
 fi
