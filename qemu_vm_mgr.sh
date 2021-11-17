@@ -49,6 +49,8 @@ modprobe ahci
 modprobe sd_mod
 modprobe ext4
 modprobe crc32c_generic
+modprobe 9pnet_virtio
+modprobe 9p
 
 # keyboard
 #modprobe atkbd
@@ -193,6 +195,9 @@ cmd_kernel_make() {
       mbcache
       jbd2
       crc16
+    9pnet_virtio
+    9p
+      9pnet
     crc32c_generic
   )
   tmp_rootfs="$(mktemp -d /tmp/qemu_vm_tmp_rootfs_XXXXXXX)"
@@ -260,6 +265,17 @@ cmd_build(){
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
   local VM_INSTALLER
   eval "VM_INSTALLER=\"$(jq -r '.installer' <<< "$scheme_json")\""
+
+  # 读取 volume
+  declare -A VM_VOLUME_MAP
+  eval "$(jq -r '.volume | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$scheme_json")"
+  local VM_VOLUME_SOURCE VM_VOLUME_TARGET
+  IFS=$'\n' VM_VOLUME_SOURCE=($(sort <<< "${!VM_VOLUME_MAP[@]}")); unset IFS
+  VM_VOLUME_TARGET=()
+  local source
+  for source in "${VM_VOLUME_SOURCE[@]}"; do
+    VM_VOLUME_TARGET+=("${VM_VOLUME_MAP["$source"]}")
+  done
 
   # 确保没有运行的机器
   get_status "$VM_PATH" "$VM_UUID"
@@ -416,6 +432,11 @@ cmd_build(){
 "
       fi
     done
+  done
+  for ((i = 0; i < ${#VM_VOLUME_SOURCE[@]}; i++)); do
+    # 对 volume 挂载
+    fstab_str="${fstab_str}host${i} ${VM_VOLUME_TARGET[i]} 9p trans=virtio,msize=10485760,access=0 0 0
+"
   done
 
   # 安装 rootfs
@@ -1060,6 +1081,17 @@ run a virtual machine.
     memory_size="$VM_MEMORY"
   fi
 
+  # 读取 volume
+  declare -A VM_VOLUME_MAP
+  eval "$(jq -r '.volume | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$scheme_json")"
+  local VM_VOLUME_SOURCE VM_VOLUME_TARGET
+  IFS=$'\n' VM_VOLUME_SOURCE=($(sort <<< "${!VM_VOLUME_MAP[@]}")); unset IFS
+  VM_VOLUME_TARGET=()
+  local source
+  for source in "${VM_VOLUME_SOURCE[@]}"; do
+    VM_VOLUME_TARGET+=("${VM_VOLUME_MAP["$source"]}")
+  done
+
   # 检查是否已运行
   get_status "$VM_PATH" "$VM_UUID"
   if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
@@ -1209,6 +1241,20 @@ run a virtual machine.
     qemu_args+=(
       "-drive" "file=$vm_dir/disk-${disk_id_list[$i]}.qcow2,format=qcow2,index=$((i+1)),media=disk,if=virtio"
     )
+  done
+
+  # 主机目录的挂载
+  for ((i = 0; i < ${#VM_VOLUME_SOURCE[@]}; i++)); do
+    if [ "${VM_VOLUME_SOURCE[i]:0:1}" == "/" ]; then
+      qemu_args+=(
+        "-virtfs" "local,path=${VM_VOLUME_SOURCE[i]},mount_tag=host${i},security_model=none,id=host${i}"
+      )
+    else
+      mkdir -p "$vm_dir/volume-${VM_VOLUME_SOURCE[i]}"
+      qemu_args+=(
+        "-virtfs" "local,path=$vm_dir/volume-${VM_VOLUME_SOURCE[i]},mount_tag=host${i},security_model=mapped-xattr,id=host${i}"
+      )
+    fi
   done
 
   # 网络参数

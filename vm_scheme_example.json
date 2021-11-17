@@ -5,6 +5,10 @@
   "kernel": "alpine",
   "path": "$HOME/.cache/qemu-vm-busybox",
   "installer": "\"$SHELLDIR/busybox_rootfs.sh\" build \"${ROOTFS}\"",
+  "volume": {
+    "$HOME/.cache/qemu-vm-busybox": "/vm",
+    "log": "/var/log"
+  },
   "disks": [
     {
       "id": "system",

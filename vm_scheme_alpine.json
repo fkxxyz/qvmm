@@ -5,6 +5,10 @@
   "kernel": "alpine",
   "path": "$HOME/.cache/qemu-vm-alpine-sshd",
   "installer": "\"$SHELLDIR/vm_sshd_rootfs.sh\" build alpine \"${ROOTFS}\"",
+  "volume": {
+    "$HOME/.cache/qemu-vm-alpine-sshd": "/vm",
+    "log": "/var/log"
+  },
   "disks": [
     {
       "id": "system",

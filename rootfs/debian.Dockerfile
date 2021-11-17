@@ -8,7 +8,7 @@ RUN printf 'deb http://mirrors.cqu.edu.cn/debian buster main contrib non-free\n'
 RUN apt-get update
 
 # 安装基础系统
-RUN apt-get install -y busybox systemd systemd-sysv network-manager openssh-client openssh-server
+RUN apt-get install -y busybox kmod systemd systemd-sysv network-manager openssh-client openssh-server
 
 # 基础配置
 RUN \

@@ -5,6 +5,10 @@
   "kernel": "debian",
   "path": "$HOME/.cache/qemu-vm-debian-sshd",
   "installer": "\"$SHELLDIR/vm_sshd_rootfs.sh\" build debian \"${ROOTFS}\"",
+  "volume": {
+    "$HOME/.cache/qemu-vm-debian-sshd": "/vm",
+    "log": "/var/log"
+  },
   "disks": [
     {
       "id": "system",
