@@ -726,6 +726,40 @@ cmd_create() {
   mkdir "$vm_dir"
 }
 
+cmd_rename() {
+  # $1 name
+  # $2 new name
+  local name="$1"
+  test "$name"
+  local new_name="$2"
+  test "$new_name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否存在
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+    echo "no such virtual machine: $name" >&2
+    return 1
+  fi
+  if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
+    echo "can not rename running virtual machine, please stop or kill them first: $name" >&2
+    return 1
+  fi
+
+  # 重命名虚拟机文件夹
+  mv "$VM_PATH/vm-$name" "$VM_PATH/vm-$new_name"
+}
+
 cmd_exist() {
   # $1 name
   local name="$1"
@@ -1395,6 +1429,7 @@ Commands:
 
   list                  list all virtial machines
   create <name>         create a new virtial machine
+  rename <name> <new name>         rename a virtial machine
   exist <name>          the virtial machine exists
   remove <name>         remove a virtial machines
 
