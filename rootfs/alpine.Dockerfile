@@ -38,6 +38,8 @@ RUN \
 
 RUN \
     printf 'root:root' | chpasswd && \
+    printf 'auto lo\niface lo inet loopback\n\nauto eth0\niface eth0 inet dhcp\n' | \
+      install -Dm644 /dev/stdin /etc/network/interfaces && \
     sed -i 's/#PermitRootLogin .*/PermitRootLogin yes/g' /etc/ssh/sshd_config && \
     true
 

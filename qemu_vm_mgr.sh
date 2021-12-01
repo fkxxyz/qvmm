@@ -86,6 +86,7 @@ mkdir -p /new_root/sys /new_root/proc /new_root/dev
 mount -o bind /sys /new_root/sys
 mount -o bind /proc /new_root/proc
 mount -o bind /dev /new_root/dev
+mount -o bind /dev/pts /new_root/dev/pts
 
 echo "switch_root ..."
 exec switch_root /new_root /sbin/init
@@ -1036,7 +1037,7 @@ get_status() {
   while IFS='' read -r line; do
     name="$(sed -E "s/.*${vm_uuid}-vm-([^[:space:]]+) .*/\1/g" <<< "$line")"
     pid="$(cut -d' ' -f1 <<< "$line")"
-    port="$(sed -E 's/.*,hostfwd=tcp::([[:digit:]]+)-:22 .*/\1/g' <<< "$line")"
+    port="$(sed -E 's/.*,hostfwd=tcp::([[:digit:]]+)-:22[^[:digit:]].*/\1/g' <<< "$line")"
     vm_status["status-vm-${name}"]=1
     vm_status["pid-vm-${name}"]="$pid"
     vm_status["port-vm-${name}"]="$port"
@@ -1061,19 +1062,23 @@ get_status() {
 }
 
 cmd_run() {
-  local help_msg="Usage: $0 run [-g] [-m <mem size>] <name> [kernel argument]
+  local help_msg="Usage: $0 run [options] <name> [kernel argument]
 run a virtual machine.
 
-       -g           with graphic
-       -m <size>    memory size
-       -h           help.
+       -g              with graphic
+       -d <iso file>   boot from CDROM    
+       -m <size>       memory size
+       -h              help.
 "
   local OPTARG OPTIND
-  local with_graphic memory_size
-  while getopts ":gm:h" opt; do
+  local with_graphic iso_file memory_size
+  while getopts ":gd:m:h" opt; do
     case "${opt}" in
       g)
         with_graphic=1
+        ;;
+      d)
+        iso_file="$OPTARG"
         ;;
       m)
         memory_size="$OPTARG"
@@ -1250,21 +1255,29 @@ run a virtual machine.
   # 名称参数
   qemu_args+=("-name" "${VM_NAME}-${VM_UUID}-vm-${name}")
 
-  # 内核配置参数
-  qemu_args+=(
-    "-kernel" "$VM_PATH/vmlinuz"
-    "-initrd" "$VM_PATH/initramfs.img"
-  )
-
-  # 内核参数
-  if [ "$kernel_argument" ]; then
+  # 引导参数
+  if [ "$iso_file" ]; then
     qemu_args+=(
-      "-append" "$kernel_argument"
+      "-boot" "d"
+      "-cdrom" "$iso_file"
     )
   else
+    # 内核配置参数
     qemu_args+=(
-      "-append" "systemd.hostname=${name}"
+      "-kernel" "$VM_PATH/vmlinuz"
+      "-initrd" "$VM_PATH/initramfs.img"
     )
+
+    # 内核参数
+    if [ "$kernel_argument" ]; then
+      qemu_args+=(
+        "-append" "$kernel_argument"
+      )
+    else
+      qemu_args+=(
+        "-append" "systemd.hostname=${name}"
+      )
+    fi
   fi
 
   # 磁盘配置参数
@@ -1293,8 +1306,8 @@ run a virtual machine.
 
   # 网络参数
   qemu_args+=(
-    "-net" "user,hostfwd=tcp::$ssh_port-:22"
-    "-net" "nic"
+    "-netdev" "user,hostfwd=tcp::$ssh_port-:22,id=eth"
+    "-device" "virtio-net-pci,netdev=eth"
   )
 
   # 启动虚拟机
