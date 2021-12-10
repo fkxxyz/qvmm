@@ -3,7 +3,7 @@ FROM alpine:latest
 RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.bfsu.edu.cn/g' /etc/apk/repositories
 RUN apk update
 
-RUN apk add acct alpine-base e2fsprogs openssh-server openssh-client
+RUN apk add kmod-openrc acct alpine-base e2fsprogs openssh-server openssh-client
 
 RUN \
     for service in \
