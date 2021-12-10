@@ -27,7 +27,7 @@ cmd_build() {
   docker container create --name "$container" "$image_tag" ''
   mkdir -p "$rootfs"
   docker container cp "$container:/" "$rootfs"
-  rm "$rootfs/.dockerenv"
+  rm -f "$rootfs/.dockerenv"
   printf 'localhost\n' | install -Dm644 /dev/stdin "$rootfs/etc/hostname"
   docker container rm "$container"
 }
