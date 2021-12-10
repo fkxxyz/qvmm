@@ -154,14 +154,16 @@ cmd_kernel_make() {
   docker container rm "$container"
 
   if [ "$NO_BUILD_KERNEL_MODULES_DISK" != "1" ]; then
+    # 创建临时的模块的磁盘镜像
+    local tmp_module_disk="$(mktemp /tmp/qemu_vm_kernel-modules.ext4_XXXXXXXX.qcow2)"
+
     # 创建模块的磁盘镜像
     local modules_size
     modules_size="$(du -s "$tmp_modules" | cut -d $'\t' -f 1)"
-    rm -f "$dist/kernel-modules.ext4.qcow2"
-    qemu-img create -f qcow2 "$dist/kernel-modules.ext4.qcow2" "$((modules_size*5))K"
+    qemu-img create -f qcow2 "$tmp_module_disk" "$((modules_size*5))K"
     "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
     local nbd_device
-    nbd_device="$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$dist/kernel-modules.ext4.qcow2")"
+    nbd_device="$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$tmp_module_disk")"
     sudo mkfs.ext4 -F -O ^has_journal "$nbd_device" >/dev/null
 
     # 复制模块到磁盘镜像
@@ -175,6 +177,9 @@ cmd_kernel_make() {
     "
     rm -rf "$tmp_modules_mnt"
     "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "$nbd_device"
+
+    # 磁盘镜像生效
+    mv "$tmp_module_disk" "$dist/kernel-modules.ext4.qcow2"
   fi
 
   # 生成 initramfs.img
@@ -323,20 +328,18 @@ cmd_build(){
   # 清理所有的 nbd 设备
   "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
 
-  # 创建所有虚拟磁盘
+  # 创建所有系统临时虚拟磁盘
+  local tmp_disk_dir
+  tmp_disk_dir="$(mktemp -d /tmp/qemu_vm_disks_XXXXXXXX)"
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     if [ "${disk_system_list[$i]}" != "true" ]; then
       continue
     fi
 
-    # 删除所有虚拟机的快照
-    find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/disk-${disk_id_list[$i]}.qcow2" \;
-
     # 创建磁盘
-    local disk_path="$VM_PATH/disk-${disk_id_list[$i]}.qcow2"
-    echo "build: $disk_path"
-    rm -f "$disk_path"
-    qemu-img create -f qcow2 "$disk_path" "${disk_size_list[$i]}"
+    local tmp_disk_path="$tmp_disk_dir/disk-${disk_id_list[$i]}.qcow2"
+    echo "build: $tmp_disk_path"
+    qemu-img create -f qcow2 "$tmp_disk_path" "${disk_size_list[$i]}"
   done
 
   # 绑定磁盘到系统 nbd 设备
@@ -345,7 +348,8 @@ cmd_build(){
     if [ "${disk_system_list[$i]}" != "true" ]; then
       continue
     fi
-    nbd_device_list+=("$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$VM_PATH/disk-${disk_id_list[$i]}.qcow2")")
+    local tmp_disk_path="$tmp_disk_dir/disk-${disk_id_list[$i]}.qcow2"
+    nbd_device_list+=("$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$tmp_disk_path")")
   done
 
   # 对所有磁盘进行分区，并挂载
@@ -482,6 +486,21 @@ cmd_build(){
   # 解绑虚拟磁盘
   for ((i = ${#nbd_device_list[@]} - 1; i >= 0; i--)); do
     "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}"
+  done
+
+  # 生效所有创建的虚拟磁盘
+  for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
+    if [ "${disk_system_list[$i]}" != "true" ]; then
+      continue
+    fi
+
+    # 删除所有虚拟机的快照
+    find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/disk-${disk_id_list[$i]}.qcow2" \;
+
+    # 生效磁盘
+    local tmp_disk_path="$tmp_disk_dir/disk-${disk_id_list[$i]}.qcow2"
+    local disk_path="$VM_PATH/disk-${disk_id_list[$i]}.qcow2"
+    mv "$tmp_disk_path" "$disk_path"
   done
 }
 
