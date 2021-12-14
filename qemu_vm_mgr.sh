@@ -502,6 +502,7 @@ cmd_build(){
     local disk_path="$VM_PATH/disk-${disk_id_list[$i]}.qcow2"
     mv "$tmp_disk_path" "$disk_path"
   done
+  rm -rf "$tmp_disk_dir"
 }
 
 cmd_list() {
