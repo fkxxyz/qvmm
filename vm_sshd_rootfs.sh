@@ -29,6 +29,10 @@ cmd_build() {
   docker container cp "$container:/" "$rootfs"
   rm -f "$rootfs/.dockerenv"
   printf 'localhost\n' | install -Dm644 /dev/stdin "$rootfs/etc/hostname"
+  local resolv_override="$rootfs/etc/resolv.conf.override"
+  if [ -e "$resolv_override" ] || [ -h "$resolv_override" ]; then
+    mv "$resolv_override" "$rootfs/etc/resolv.conf"
+  fi
   docker container rm "$container"
 }
 
