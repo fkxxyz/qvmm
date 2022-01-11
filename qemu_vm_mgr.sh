@@ -575,6 +575,7 @@ cmd_ssh() {
   # $1 name
   local name="$1"
   test "$name"
+  shift
 
   cmd_check_scheme
 
@@ -603,7 +604,7 @@ cmd_ssh() {
   local ssh_port="${vm_status["port-vm-${name}"]}"
 
   # 执行连接
-  cmd_call_ssh "$VM_PATH" "$ssh_port"
+  cmd_call_ssh "$VM_PATH" "$ssh_port" "$@"
 }
 
 cmd_scp(){
@@ -1135,6 +1136,8 @@ run a virtual machine.
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
   local VM_MEMORY
   VM_MEMORY="$(jq -r '.memory' <<< "$scheme_json")"
+  local VM_APPEND
+  VM_APPEND="$(jq -r '.append' <<< "$scheme_json")"
 
   if [ ! "$memory_size" ]; then
     memory_size="$VM_MEMORY"
@@ -1289,9 +1292,17 @@ run a virtual machine.
     )
 
     # 内核参数
+    append_arg="$VM_APPEND"
     if [ "$kernel_argument" ]; then
+      if [ "$append_arg" ]; then
+        append_arg="$append_arg $kernel_argument"
+      else
+        append_arg="$kernel_argument"
+      fi
+    fi
+    if [ "$append_arg" ]; then
       qemu_args+=(
-        "-append" "$kernel_argument"
+        "-append" "$append_arg"
       )
     else
       qemu_args+=(
