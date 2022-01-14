@@ -23,6 +23,7 @@ RUN \
     # 网络配置
     systemctl disable NetworkManager && \
     printf '[Match]\nName=enp0s2\n\n[Network]\nDHCP=yes\n' > /etc/systemd/network/eth.network && \
+    printf '[Match]\nName=enp0s3\n\n[Network]\nDHCP=yes\n' > /etc/systemd/network/eth1.network && \
     systemctl enable systemd-networkd systemd-resolved && \
     ln -sf /var/run/systemd/resolve/resolv.conf /etc/resolv.conf.override && \
     # 设置自启

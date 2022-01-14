@@ -1214,7 +1214,7 @@ cmd_prepare() {
   # 创建网络设备
   if [ "$VM_BRIDGE" != "null" ]; then
     local bridge="qvm-${VM_BRIDGE}"
-    local tuntap_name="qvm-${VM_TUNTAP}-$name"
+    local tuntap_name="qvm-${VM_BRIDGE}-$name"
 
     local cidr
     cidr="$(jq -r '.network.cidr' <<< "$scheme_json")"
@@ -1307,7 +1307,7 @@ run a virtual machine.
   # 创建网络设备
   if [ "$VM_BRIDGE" != "null" ]; then
     local bridge="qvm-${VM_BRIDGE}"
-    local tuntap_name="qvm-${VM_TUNTAP}-$name"
+    local tuntap_name="qvm-${VM_BRIDGE}-$name"
 
     local cidr
     cidr="$(jq -r '.network.cidr' <<< "$scheme_json")"
