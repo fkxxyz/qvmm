@@ -12,6 +12,9 @@ if [ "$UID" == "0" ]; then
   fi
 fi
 
+
+qvm_tools_tag="qvm-tools:latest"
+
 cmd_kernel() {
   # 列出所有支持的内核
   # shellcheck disable=SC2012
@@ -300,6 +303,8 @@ cmd_build(){
     return 1
   fi
 
+  cmd_build_tools
+
   mkdir -p "$VM_PATH"
 
   # 删除所有虚拟机的内核模块磁盘的快照
@@ -503,6 +508,15 @@ cmd_build(){
     mv "$tmp_disk_path" "$disk_path"
   done
   rm -rf "$tmp_disk_dir"
+}
+
+cmd_build_tools() {
+  # 构建工具镜像
+  docker build -t "$qvm_tools_tag" "$SHELLDIR/tools"
+}
+
+cmd_sudo_ip() {
+  docker run -it --rm --net=host --cap-add=NET_ADMIN -v /dev/net/tun:/dev/net/tun "$qvm_tools_tag" ip "$@"
 }
 
 cmd_list() {
@@ -1082,6 +1096,151 @@ get_status() {
   done
 }
 
+cmd_ip_value() {
+  local v
+  IFS=. read -ra v <<< "$1"
+  echo "$(( (${v[0]} << 24) | (${v[1]} << 16) | (${v[2]} << 8) | (${v[3]}) ))"
+}
+
+cmd_cidr_bit_to_netmask() {
+  local value=$(( 0xffffffff ^ ((1 << (32 - $1)) - 1) ))
+  echo "$(( (value >> 24) & 0xff )).$(( (value >> 16) & 0xff )).$(( (value >> 8) & 0xff )).$(( value & 0xff ))"
+}
+
+cmd_cidr_to_broadcast() {
+  local value=$(( $(cmd_ip_value $1) | ((1 << (32 - $2)) - 1) ))
+  echo "$(( (value >> 24) & 0xff )).$(( (value >> 16) & 0xff )).$(( (value >> 8) & 0xff )).$(( value & 0xff ))"
+}
+
+cmd_network(){
+  local bridge="$1"
+  local cidr="$2"
+  local gateway="$3"
+  local tun="$4"
+
+  # 删除无效网桥
+  local inspect
+  if inspect="$(docker network inspect "$bridge" 2>/dev/null)"; then
+    [ "$(jq -r '.[0].IPAM.Config[0].Subnet' <<< "$inspect")" == "$cidr" ] || \
+      docker network rm "$bridge" > /dev/null
+  fi
+
+  # 创建网桥
+  docker network inspect "$bridge" > /dev/null 2>&1 || \
+    docker network create \
+      --subnet "$cidr" \
+      --gateway "$gateway" \
+      -o com.docker.network.bridge.name="$bridge" \
+      "$bridge" \
+      > /dev/null
+
+  # 创建 tuntap 设备
+  ip link show dev "$tun" > /dev/null 2>&1 || \
+    cmd_sudo_ip tuntap add dev "$tun" mode tap
+
+  # 设置 tuntap 设备的 master
+  ip link show dev "$tun" | grep -q "master $bridge" || \
+    cmd_sudo_ip link set dev "$tun" master "$bridge"
+}
+
+cmd_dhcpd() {
+  local name="$1"
+  local bridge="$2"
+  local cidr="$3"
+  local gateway="$4"
+  local range0="$5"
+  local range1="$6"
+  local dns="$7"
+
+  # 唯一标识
+  local id
+  id="$(md5sum <<< "$*" | cut -c-32)"
+  local key="qvm-dhcpd-id"
+
+  # 处理已启动的情况
+  local inspect
+  if inspect="$(docker container inspect "$name" 2>/dev/null)"; then
+    if [ "$(jq -r ".[].Config.Labels.\"$key\"" <<< "$inspect")" == "$id" ]; then
+      return
+    else
+      docker container rm -f "$name" > /dev/null
+    fi
+  fi
+
+  # 创建 dhcpd 数据目录
+  local subnet="${cidr%/*}"
+  local bit="${cidr#*/}"
+  local netmask
+  netmask="$(cmd_cidr_bit_to_netmask "$bit")"
+  local broadcast
+  broadcast="$(cmd_cidr_to_broadcast "$subnet" "$bit")"
+  local data_dir="/tmp/qvm-dhcpd-$id"
+  printf '
+subnet %s netmask %s {
+  range %s %s;
+  option domain-name-servers %s;
+  option routers %s;
+  option broadcast-address %s;
+  default-lease-time 600;
+  max-lease-time 7200;
+}
+' "$subnet" "$netmask" "$range0" "$range1" "$dns" "$gateway" "$broadcast" \
+    | install -Dm644 /dev/stdin "$data_dir/dhcpd.conf"
+
+  # 启动 dhcpd 容器
+  docker run \
+    -d --rm --init \
+    --name "$name" \
+    --network "$bridge" \
+    -v "${data_dir}:/data" \
+    -l "${key}=${id}" \
+    networkboot/dhcpd:latest \
+    > /dev/null
+}
+
+cmd_prepare() {
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+  local VM_BRIDGE
+  VM_BRIDGE="$(jq -r '.network.name' <<< "$scheme_json")"
+
+  # 创建网络设备
+  if [ "$VM_BRIDGE" != "null" ]; then
+    local bridge="qvm-${VM_BRIDGE}"
+    local tuntap_name="qvm-${VM_TUNTAP}-$name"
+
+    local cidr
+    cidr="$(jq -r '.network.cidr' <<< "$scheme_json")"
+    test "$cidr" != "null"
+
+    local gateway
+    gateway="$(jq -r '.network.gateway' <<< "$scheme_json")"
+    test "$gateway" != "null"
+
+    local range0
+    range0="$(jq -r '.network.range0' <<< "$scheme_json")"
+    test "$range0" != "null"
+
+    local range1
+    range1="$(jq -r '.network.range1' <<< "$scheme_json")"
+    test "$range1" != "null"
+
+    local dns
+    dns="$(jq -r '.network.dns' <<< "$scheme_json")"
+    test "$dns" != "null"
+
+    cmd_network "$bridge" "$cidr" "$gateway" "$tuntap_name"
+    cmd_dhcpd "qvm-dhcpd-${VM_BRIDGE}" "$bridge" "$cidr" "$gateway" "$range0" "$range1" "$dns"
+  fi
+}
+
 cmd_run() {
   local help_msg="Usage: $0 run [options] <name> [kernel argument]
 run a virtual machine.
@@ -1138,9 +1297,40 @@ run a virtual machine.
   VM_MEMORY="$(jq -r '.memory' <<< "$scheme_json")"
   local VM_APPEND
   VM_APPEND="$(jq -r '.append' <<< "$scheme_json")"
+  local VM_BRIDGE
+  VM_BRIDGE="$(jq -r '.network.name' <<< "$scheme_json")"
 
   if [ ! "$memory_size" ]; then
     memory_size="$VM_MEMORY"
+  fi
+
+  # 创建网络设备
+  if [ "$VM_BRIDGE" != "null" ]; then
+    local bridge="qvm-${VM_BRIDGE}"
+    local tuntap_name="qvm-${VM_TUNTAP}-$name"
+
+    local cidr
+    cidr="$(jq -r '.network.cidr' <<< "$scheme_json")"
+    test "$cidr" != "null"
+
+    local gateway
+    gateway="$(jq -r '.network.gateway' <<< "$scheme_json")"
+    test "$gateway" != "null"
+
+    local range0
+    range0="$(jq -r '.network.range0' <<< "$scheme_json")"
+    test "$range0" != "null"
+
+    local range1
+    range1="$(jq -r '.network.range1' <<< "$scheme_json")"
+    test "$range1" != "null"
+
+    local dns
+    dns="$(jq -r '.network.dns' <<< "$scheme_json")"
+    test "$dns" != "null"
+
+    cmd_network "$bridge" "$cidr" "$gateway" "$tuntap_name"
+    cmd_dhcpd "qvm-dhcpd-${VM_BRIDGE}" "$bridge" "$cidr" "$gateway" "$range0" "$range1" "$dns"
   fi
 
   # 读取 volume
@@ -1262,6 +1452,13 @@ run a virtual machine.
     fi
   done
 
+  # 内核参数
+  local kernel_args=()
+  kernel_args+=("systemd.hostname=${name}")
+  if [ "$kernel_argument" ]; then
+    kernel_args+=("$kernel_argument")
+  fi
+
   # 获取和储存转发用的空闲端口
   local ssh_port
   ssh_port="$(cmd_get_free_port 12282)"
@@ -1340,6 +1537,31 @@ run a virtual machine.
     "-netdev" "user,hostfwd=tcp::$ssh_port-:22,id=eth"
     "-device" "virtio-net-pci,netdev=eth"
   )
+  if [ "$VM_BRIDGE" != "null" ]; then
+    qemu_args+=(
+      "-netdev" "tap,id=eth_tuntap,ifname=${tuntap_name},script=$SHELLDIR/qemu-ifup,downscript=no"
+      "-device" "virtio-net-pci,netdev=eth_tuntap"
+    )
+  fi
+
+  # 引导参数
+  if [ "$iso_file" ]; then
+    qemu_args+=(
+      "-boot" "d"
+      "-cdrom" "$iso_file"
+    )
+  else
+    # 内核配置参数
+    qemu_args+=(
+      "-kernel" "$VM_PATH/vmlinuz"
+      "-initrd" "$VM_PATH/initramfs.img"
+    )
+
+    # 内核参数
+    qemu_args+=(
+      "-append" "${kernel_args[*]}"
+    )
+  fi
 
   # 启动虚拟机
   qemu-system-x86_64 \

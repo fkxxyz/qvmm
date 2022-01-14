@@ -5,6 +5,14 @@
   "kernel": "alpine",
   "path": "$HOME/.cache/qemu-vm-alpine-sshd",
   "installer": "\"$SHELLDIR/vm_sshd_rootfs.sh\" build alpine \"${ROOTFS}\"",
+  "network": {
+    "name": "as588",
+    "cidr": "172.122.0.0/16",
+    "gateway": "172.122.0.1",
+    "range0": "172.122.1.2",
+    "range1": "172.122.2.254",
+    "dns": "202.103.24.68"
+  },
   "volume": {
     "$HOME/.cache/qemu-vm-alpine-sshd": "/vm",
     "log": "/var/log"
