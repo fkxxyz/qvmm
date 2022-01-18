@@ -1277,18 +1277,130 @@ cmd_vnc() {
   exec gvncviewer "$vm_dir/.vnc"
 }
 
+cmd_ser() {
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 虚拟机文件夹
+  local vm_dir="$VM_PATH/vm-$name"
+  if [ ! -d "$vm_dir" ]; then
+    echo "no such virtual machine: $name" >&2
+    return 1
+  fi
+
+  # 检查是否已运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  exec socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.serial"
+}
+
+cmd_par() {
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 虚拟机文件夹
+  local vm_dir="$VM_PATH/vm-$name"
+  if [ ! -d "$vm_dir" ]; then
+    echo "no such virtual machine: $name" >&2
+    return 1
+  fi
+
+  # 检查是否已运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  exec socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.parallel"
+}
+
+cmd_mon() {
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 虚拟机文件夹
+  local vm_dir="$VM_PATH/vm-$name"
+  if [ ! -d "$vm_dir" ]; then
+    echo "no such virtual machine: $name" >&2
+    return 1
+  fi
+
+  # 检查是否已运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  exec socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.monitor"
+}
+
 cmd_run() {
   local help_msg="Usage: $0 run [options] <name> [kernel argument]
 run a virtual machine.
 
-       -d <iso file>   boot from CDROM    
+       -d <iso file>   boot from CDROM
+       -s              redirect console to ttyS0
        -m <size>       memory size
        -h              help.
 "
   local OPTARG OPTIND
-  local iso_file memory_size
-  while getopts ":d:m:h" opt; do
+  local serial_tty iso_file memory_size
+  while getopts ":sd:m:h" opt; do
     case "${opt}" in
+      s)
+        serial_tty=1
+        ;;
       d)
         iso_file="$OPTARG"
         ;;
@@ -1486,7 +1598,16 @@ run a virtual machine.
 
   # 内核参数
   local kernel_args=()
+
+  # 域名设置
   kernel_args+=("systemd.hostname=${name}")
+
+  # 串口设置
+  if [ "$serial_tty" == "1" ]; then
+    kernel_args+=("console=ttyS0")
+  fi
+
+  # 自定义内核参数
   if [ "$kernel_argument" ]; then
     kernel_args+=("$kernel_argument")
   fi
@@ -1504,6 +1625,15 @@ run a virtual machine.
   # 名称参数
   qemu_args+=("-name" "${VM_NAME}-${VM_UUID}-vm-${name}")
 
+  # kvm 支持
+  qemu_args+=("-machine" "pc-q35-5.1,accel=kvm")
+
+  # 内存设置
+  qemu_args+=("-m" "$memory_size")
+
+  # CPU 设置
+  qemu_args+=("-smp" "4,sockets=4,cores=1,threads=1")
+
   # 引导参数
   if [ "$iso_file" ]; then
     qemu_args+=(
@@ -1516,25 +1646,6 @@ run a virtual machine.
       "-kernel" "$VM_PATH/vmlinuz"
       "-initrd" "$VM_PATH/initramfs.img"
     )
-
-    # 内核参数
-    append_arg="$VM_APPEND"
-    if [ "$kernel_argument" ]; then
-      if [ "$append_arg" ]; then
-        append_arg="$append_arg $kernel_argument"
-      else
-        append_arg="$kernel_argument"
-      fi
-    fi
-    if [ "$append_arg" ]; then
-      qemu_args+=(
-        "-append" "$append_arg"
-      )
-    else
-      qemu_args+=(
-        "-append" "systemd.hostname=${name}"
-      )
-    fi
   fi
 
   # 磁盘配置参数
@@ -1555,6 +1666,21 @@ run a virtual machine.
   # VNC 支持
   qemu_args+=(
     "-vnc" "unix:$vm_dir/.vnc"
+  )
+
+  # monitor 连接支持
+  qemu_args+=(
+    "-monitor" "unix:$vm_dir/.monitor,server,nowait"
+  )
+
+  # 串口连接支持
+  qemu_args+=(
+    "-serial" "unix:$vm_dir/.serial,server,nowait"
+  )
+
+  # 并口连接支持
+  qemu_args+=(
+    "-parallel" "unix:$vm_dir/.parallel,server,nowait"
   )
 
   # 主机目录的挂载
@@ -1602,18 +1728,25 @@ run a virtual machine.
     )
   fi
 
+  qemu_args+=(
+    "-chardev" "stdio,id=s1,signal=off"
+    "-device" "isa-serial,chardev=s1"
+  )
+
   # 启动虚拟机
-  qemu-system-x86_64 \
-    -machine pc-q35-5.1,accel=kvm \
-    -m "$memory_size" \
-    -smp 4,sockets=4,cores=1,threads=1 \
-    "${qemu_args[@]}" &
+  qemu-system-x86_64 "${qemu_args[@]}" &
   local qemu_pid="$!"
 
   # 等待 0.5 秒，如果虚拟机进程不存在则报错
   sleep 0.5
   if [ ! -d "/proc/$qemu_pid" ]; then
     return 1
+  fi
+
+  # 连接串口
+  if [ "$serial_tty" == "1" ]; then
+    trap "" SIGINT
+    exec socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.serial"
   fi
 }
 
@@ -1739,6 +1872,10 @@ Commands:
   killall               kill all virtial machines
 
   vnc <name>            connect to virtial machine graphic gui by vnc
+  mon <name>            connect to virtial machine monitor console
+  ser <name>            connect to virtial machine serial console
+  par <name>            connect to virtial machine parallel console
+
   ssh <name>            ssh to a virtial machine shell
   ssh_cmd <name>        ssh to execute a command
   ssh_cmd_t <name>      ssh to execute a command with tty
