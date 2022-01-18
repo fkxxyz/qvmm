@@ -1241,22 +1241,54 @@ cmd_prepare() {
   fi
 }
 
+cmd_vnc() {
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 虚拟机文件夹
+  local vm_dir="$VM_PATH/vm-$name"
+  if [ ! -d "$vm_dir" ]; then
+    echo "no such virtual machine: $name" >&2
+    return 1
+  fi
+
+  # 检查是否已运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  exec gvncviewer "$vm_dir/.vnc"
+}
+
 cmd_run() {
   local help_msg="Usage: $0 run [options] <name> [kernel argument]
 run a virtual machine.
 
-       -g              with graphic
        -d <iso file>   boot from CDROM    
        -m <size>       memory size
        -h              help.
 "
   local OPTARG OPTIND
-  local with_graphic iso_file memory_size
-  while getopts ":gd:m:h" opt; do
+  local iso_file memory_size
+  while getopts ":d:m:h" opt; do
     case "${opt}" in
-      g)
-        with_graphic=1
-        ;;
       d)
         iso_file="$OPTARG"
         ;;
@@ -1466,11 +1498,8 @@ run a virtual machine.
     return 1
   fi
 
-  # 图形界面参数
+  # qemu 参数
   local qemu_args=()
-  if [ "$with_graphic" != "1" ]; then
-    qemu_args+=("-nographic")
-  fi
 
   # 名称参数
   qemu_args+=("-name" "${VM_NAME}-${VM_UUID}-vm-${name}")
@@ -1517,6 +1546,16 @@ run a virtual machine.
       "-drive" "file=$vm_dir/disk-${disk_id_list[$i]}.qcow2,format=qcow2,index=$((i+1)),media=disk,if=virtio"
     )
   done
+
+  # USB 支持
+  qemu_args+=(
+    "-device" "piix3-usb-uhci"
+  )
+
+  # VNC 支持
+  qemu_args+=(
+    "-vnc" "unix:$vm_dir/.vnc"
+  )
 
   # 主机目录的挂载
   for ((i = 0; i < ${#VM_VOLUME_SOURCE[@]}; i++)); do
@@ -1575,11 +1614,6 @@ run a virtual machine.
   sleep 0.5
   if [ ! -d "/proc/$qemu_pid" ]; then
     return 1
-  fi
-
-  # 未指定 -g ，需要 reset
-  if [ "$with_graphic" != "1" ]; then
-    reset
   fi
 }
 
@@ -1699,12 +1733,12 @@ Commands:
   exist <name>          the virtial machine exists
   remove <name>         remove a virtial machines
 
-  run <name>            run the virtial machine (background)
-  run -g <name>         run the virtial machine (gui)
+  run <name>            run the virtial machine
   pid <name>            get a virtial machine pid
   kill <name>           kill a virtial machine
   killall               kill all virtial machines
 
+  vnc <name>            connect to virtial machine graphic gui by vnc
   ssh <name>            ssh to a virtial machine shell
   ssh_cmd <name>        ssh to execute a command
   ssh_cmd_t <name>      ssh to execute a command with tty
