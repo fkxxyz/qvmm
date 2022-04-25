@@ -1,0 +1,74 @@
+#!/bin/bash
+set -e
+
+SHELLDIR="$(dirname "$(readlink -f "$0")")"
+
+
+cmd_list() {
+  # 列出所有支持的内核 id
+  # shellcheck disable=SC2012
+  ls -1 "$SHELLDIR/kernel" | sed -nE '/.+\.Dockerfile/{s/(.+)\.Dockerfile/\1/g;p}'
+}
+
+cmd_fetch() {
+  # 拉取内核
+  # $1 id
+  # $2 目的内核位置
+  # $3 目的模块位置
+  id="$1"
+  dest_kernel="$2"
+  dest_modules="$3"
+  [ "$id" ] || return 1
+  [ "$dest_kernel" ] || return 1
+  [ "$dest_modules" ] || return 1
+  if [ ! -f "${SHELLDIR}/kernel/${id}.Dockerfile" ]; then
+    echo "Unsupported kernel: $id" >&2
+    return 1
+  fi
+  if [ -e "$dest_modules" ]; then
+    echo "Already exists: $dest_modules" >&2
+    return 1
+  fi
+
+  # 创建镜像
+  local kernel_image_tag="qemu-kernel/$id:latest"
+  docker image build -t "$kernel_image_tag" - < "${SHELLDIR}/kernel/${id}.Dockerfile"
+
+  # 从镜像中复制出内核和模块
+  local container
+  container="qemu_vm_tmp_container_$(date '+%F-%H-%M-%S-%N')"
+  docker container create --name "$container" "$kernel_image_tag" ''
+  install -Dm644 /dev/null "$dest_kernel"
+  docker container cp "${container}:/boot/vmlinuz" "$dest_kernel"
+  install -dm755 "$dest_modules" && rm -r "$dest_modules"
+  docker container cp "${container}:/lib/modules" "$dest_modules"
+  docker container rm "$container"
+}
+
+cmd_help(){
+  printf 'Usage: %s COMMAND
+linux kernel downloader.
+
+Commands:
+  list                  list supported kernels'"'"' id
+
+  fetch <kernel_id> <dest_kernel_path> <dest_module_path>
+
+  help
+' "$0"
+}
+
+main(){
+  local cmd="$1"
+  shift 2>/dev/null || true
+  [ "$cmd" == "" ] && cmd=help  # default command
+  [ "$cmd" == "-h" ] || [ "$cmd" == "--help" ] && cmd=help
+  if ! type "cmd_$cmd" >/dev/null 2>&1; then
+    cmd_help
+    return 1
+  fi
+  cmd_$cmd "$@"
+}
+
+main "$@"
+
