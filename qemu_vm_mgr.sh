@@ -18,7 +18,7 @@ qvm_tools_tag="qvm-tools:latest"
 cmd_kernel() {
   # 列出所有支持的内核
   # shellcheck disable=SC2012
-  ls -1 "$SHELLDIR/kernel" | sed -nE '/.+\.Dockerfile/{s/(.+)\.Dockerfile/\1/g;p}'
+  "$SHELLDIR/kernel_fetcher.sh" list
 }
 
 cmd_print_initramfs_init() {
@@ -140,21 +140,9 @@ cmd_kernel_make() {
     echo "Unsupported kernel: $id" >&2
     return 1
   fi
-
-  # 创建镜像
-  local kernel_image_tag="qemu-kernel/$id:latest"
-  docker image build -t "$kernel_image_tag" - < "${SHELLDIR}/kernel/${id}.Dockerfile"
-
-  # 从镜像中复制出内核和模块
-  local container
-  container="qemu_vm_tmp_container_$(date '+%F-%H-%M-%S-%N')"
-  docker container create --name "$container" "$kernel_image_tag" ''
-  mkdir -p "$dist"
-  docker container cp "${container}:/boot/vmlinuz" "$dist/vmlinuz"
   local tmp_modules
   tmp_modules="$(mktemp -d /tmp/qemu_vm_tmp_modules_XXXXXXX)"
-  docker container cp "${container}:/lib/modules" "$tmp_modules"
-  docker container rm "$container"
+  "$SHELLDIR/kernel_fetcher.sh" fetch "$id" "$dist/vmlinuz" "$tmp_modules/modules"
 
   if [ "$NO_BUILD_KERNEL_MODULES_DISK" != "1" ]; then
     # 创建临时的模块的磁盘镜像
