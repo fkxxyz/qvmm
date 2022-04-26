@@ -15,9 +15,9 @@ cmd_fetch() {
   # $1 id
   # $2 目的内核位置
   # $3 目的模块位置
-  id="$1"
-  dest_kernel="$2"
-  dest_modules="$3"
+  local id="$1"
+  local dest_kernel="$2"
+  local dest_modules="$3"
   [ "$id" ] || return 1
   [ "$dest_kernel" ] || return 1
   [ "$dest_modules" ] || return 1

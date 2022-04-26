@@ -21,113 +21,6 @@ cmd_kernel() {
   "$SHELLDIR/kernel_fetcher.sh" list
 }
 
-cmd_print_initramfs_init() {
-  # shellcheck disable=SC2016
-  printf '%s' '#!/usr/bin/busybox ash
-export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-
-echo "mounting /dev /sys /proc ..."
-mount -t devtmpfs devtmpfs /dev -o nosuid,mode=0755
-mount -t sysfs sysfs /sys -o nosuid,noexec,nodev
-mount -t proc proc /proc -o nosuid,noexec,nodev
-
-[ -c /dev/null ] || mknod -m 666 /dev/null c 1 3
-[ -c /dev/kmsg ] || mknod -m 660 /dev/kmsg c 1 11
-[ -c /dev/ptmx ] || mknod -m 666 /dev/ptmx c 5 2
-
-[ -d /dev/pts ] || mkdir -m 755 /dev/pts
-mount -t devpts -o gid=5,mode=0620,noexec,nosuid devpts /dev/pts
-
-[ -d /dev/shm ] || mkdir /dev/shm
-mount -t tmpfs -o nodev,nosuid,noexec shm /dev/shm
-
-set -- $(cat /proc/cmdline)
-
-echo "loading modules ..."
-
-# block & filesystem
-modprobe virtio_pci
-modprobe virtio_blk
-modprobe ahci
-modprobe sd_mod
-modprobe ext4
-modprobe crc32c_generic
-modprobe 9pnet_virtio
-modprobe 9p
-
-# keyboard
-#modprobe atkbd
-#modprobe libps2
-#modprobe i8042
-
-echo "prepare switch_root ..."
-mkdir -p /new_root
-mount -t ext4 /dev/vda1 /new_root
-
-echo "prepare /lib/modules ..."
-mkdir -p /new_root/lib/modules
-while [ ! -b /dev/sda ]; do
-  echo "Error: no /dev/sda" >&2
-  ash
-done
-mount -t ext4 /dev/sda /new_root/lib/modules
-
-echo "prepare hostname ..."
-if grep -Eq "(^|.*[[:space:]])systemd\\.hostname=" "/proc/cmdline"; then
-  mkdir -p /new_root/etc
-  sed -nE "s/(^|.*[[:space:]])systemd\\.hostname=([^[:space:]]*).*/\\2/;p" "/proc/cmdline" > "/new_root/etc/hostname"
-  hostname -F "/new_root/etc/hostname"
-fi
-
-echo "prepare init ..."
-while [ ! -x /new_root/sbin/init ] && [ ! -h /new_root/sbin/init ]; do
-  echo "Error: no init" >&2
-  ash
-done
-
-mkdir -p /new_root/sys /new_root/proc /new_root/dev
-mount -o bind /sys /new_root/sys
-mount -o bind /proc /new_root/proc
-mount -o bind /dev /new_root/dev
-mount -o bind /dev/pts /new_root/dev/pts
-
-echo "switch_root ..."
-exec switch_root /new_root /sbin/init
-'
-}
-
-cmd_build_initramfs() {
-  cmd_check_scheme
-
-  # 加载方案
-  local scheme_json
-  scheme_json="$(cat "$SCHEME")"
-
-  # 从方案读取公共配置
-  local VM_KERNEL_ID
-  VM_KERNEL_ID="$(jq -r '.kernel' <<< "$scheme_json")"
-  local VM_PATH
-  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
-
-  NO_BUILD_KERNEL_MODULES_DISK=1 cmd_kernel_make "$VM_PATH" "$VM_KERNEL_ID"
-}
-
-cmd_build_kernel() {
-  cmd_check_scheme
-
-  # 加载方案
-  local scheme_json
-  scheme_json="$(cat "$SCHEME")"
-
-  # 从方案读取公共配置
-  local VM_KERNEL_ID
-  VM_KERNEL_ID="$(jq -r '.kernel' <<< "$scheme_json")"
-  local VM_PATH
-  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
-
-  cmd_kernel_make "$VM_PATH" "$VM_KERNEL_ID"
-}
-
 cmd_kernel_make() {
   # 创建 linux kernel 和 initramfs 到指定目录
   # $1 dist directory
@@ -136,13 +29,9 @@ cmd_kernel_make() {
   id="$2"
   [ "$dist" ] || return 1
   [ "$id" ] || return 1
-  if [ ! -f "${SHELLDIR}/kernel/${id}.Dockerfile" ]; then
-    echo "Unsupported kernel: $id" >&2
-    return 1
-  fi
   local tmp_modules
   tmp_modules="$(mktemp -d /tmp/qemu_vm_tmp_modules_XXXXXXX)"
-  "$SHELLDIR/kernel_fetcher.sh" fetch "$id" "$dist/vmlinuz" "$tmp_modules/modules"
+  "$SHELLDIR/boot.sh" build "$id" qemu "$dist/vmlinuz" "$dist/initramfs.img" "$tmp_modules/modules"
 
   if [ "$NO_BUILD_KERNEL_MODULES_DISK" != "1" ]; then
     # 创建临时的模块的磁盘镜像
@@ -172,40 +61,6 @@ cmd_kernel_make() {
     # 磁盘镜像生效
     mv "$tmp_module_disk" "$dist/kernel-modules.ext4.qcow2"
   fi
-
-  # 生成 initramfs.img
-  modules=(
-    virtio_pci
-      virtio_ring
-      virtio
-    virtio_blk
-    sd_mod
-      scsi_mod
-      t10-pi
-        crc-t10dif
-          crct10dif_common
-    ahci
-      libahci
-      libata
-        scsi_mod
-    ext4
-      mbcache
-      jbd2
-      crc16
-    9pnet_virtio
-    9p
-      9pnet
-    crc32c_generic
-  )
-  tmp_rootfs="$(mktemp -d /tmp/qemu_vm_tmp_rootfs_XXXXXXX)"
-  "$SHELLDIR/busybox_rootfs.sh" install_rootfs "$tmp_rootfs"
-  "$SHELLDIR/busybox_rootfs.sh" install_busybox "$tmp_rootfs/usr/bin"
-  "$SHELLDIR/busybox_rootfs.sh" install_zstd "$tmp_rootfs"
-  "$SHELLDIR/initramfs.sh" install_modules "$tmp_modules/modules" "$tmp_rootfs" "${modules[@]}"
-  find "$tmp_rootfs/lib/modules" -type f -name '*.zst' -exec zstd -d --rm {} \;
-  install -Dm755 /dev/stdin "$tmp_rootfs/init" < <(cmd_print_initramfs_init)
-  "$SHELLDIR/initramfs.sh" make "$tmp_rootfs" "$dist/initramfs.img"
-  rm -rf "$tmp_rootfs"
 
   # 清理临时的模块目录
   rm -rf "$tmp_modules"
