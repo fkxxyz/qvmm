@@ -1,0 +1,50 @@
+{
+  "name": "debian-grub-sshd",
+  "uuid": "0687c30e-c92b-4dc4-9418-6d22539bb860",
+  "memory": 1024,
+  "kernel": "debian",
+  "path": "$HOME/.cache/qemu-vm-debian-grub-sshd",
+  "custom_boot": true,
+  "installer": "\"$SHELLDIR/vm_sshd_rootfs.sh\" build debian \"${ROOTFS}\"; \"$SHELLDIR/boot.sh\" boot debian qemu grub \"${ROOTFS}/boot/ESP\" \"${ROOTFS}\" \"${BOOT_DEVICE}\"",
+  "volume": {
+    "$HOME/.cache/qemu-vm-debian-sshd": "/vm",
+    "log": "/var/log"
+  },
+  "disks": [
+    {
+      "id": "system",
+      "size": "2G",
+      "system": true,
+      "partitions": [
+        {
+          "fs_type": "vfat",
+          "size": "100M",
+          "mount_point": "/boot/ESP"
+        },
+        {
+          "fs_type": "ext4",
+          "size": "full",
+          "mount_point": "/"
+        }
+      ]
+    },
+    {
+      "id": "data",
+      "size": "16G",
+      "system": false,
+      "partitions": [
+        {
+          "fs_type": "ext4",
+          "size": "8G",
+          "mount_point": "/home"
+        },
+        {
+          "fs_type": "ext4",
+          "size": "full",
+          "mount_point": "/var/lib/docker"
+        }
+      ]
+    }
+  ]
+}
+

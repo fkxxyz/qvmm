@@ -8,9 +8,9 @@ cmd_build() {
   # 构建 sshd 系统
   # $1 发行版
   # $2 目标 rootfs
-  release="$1"
+  local release="$1"
   [ "$release" ] || return 1
-  rootfs="$2"
+  local rootfs="$2"
   [ "$rootfs" ] || return 1
   if [ ! -f "${SHELLDIR}/rootfs/${release}.Dockerfile" ]; then
     echo "Unsupported release: $release" >&2

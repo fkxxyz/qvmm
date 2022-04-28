@@ -7,7 +7,7 @@ cmd_make(){
   # $1 需要打包的根目录
   # $2 输出 initramfs.img 的路径
   # $3 压缩命令（默认为 gzip）
-  zcmd="${3:-gzip}"
+  local zcmd="${3:-gzip}"
 
   fakeroot --version > /dev/null
   cpio --version > /dev/null
@@ -20,7 +20,7 @@ cmd_extract(){
   # $1 需要解压的 initramfs.img
   # $2 输出目录
   # $3 cat 命令（默认为 zcat）
-  catcmd="${3:-zcat}"
+  local catcmd="${3:-zcat}"
 
   "$catcmd" --version > /dev/null
   cpio --version > /dev/null
@@ -28,26 +28,73 @@ cmd_extract(){
   (cd "$2"; cpio -i) < <("$catcmd" "$1")
 }
 
+add_module() {
+  # 添加内核模块及其依赖到 map
+  # $1 root  包含 /lib/modules 的根目录
+  # $2 kernel version 内核版本
+  # $3 module 内核模块名称
+  local root="$1"
+  local kernel_version="$2"
+  local module="$3"
+  while IFS=':= ' read -r -d '' field value; do
+    case "$field" in
+        filename)
+            if [[ "$value" = /* ]]; then
+                modpaths["$module"]="$value"
+            fi
+            ;;
+        depends)
+            IFS=',' read -r -a deps <<< "$value"
+            for dep in "${deps[@]}"; do
+              add_module "$root" "$kernel_version" "$dep"
+            done
+            ;;
+        softdep)
+            read -ra softdeps <<<"$value"
+            for module in "${softdeps[@]}"; do
+                [[ $module == *: ]] && continue
+                add_module "$root" "$kernel_version" "$module"
+            done
+            ;;
+    esac
+  done < <(modinfo -b "$root" -k "$kernel_version" -0 "$module" 2>/dev/null)
+}
+
+declare -A modpaths
+
 cmd_install_modules(){
   # 安装内核模块到 rootfs
   # $1 源 /lib/modules 目录
   # $2 目标 rootfs
   # $* 模块名（会安装所有的 "/<module name>.ko"）
-  src_modules="$1"
-  rootfs="$2"
+  local src_modules="$1"
+  local rootfs="$2"
   [ "$src_modules" ] || return 1
   [ "$rootfs" ] || return 1
   shift 2
   local modules=("$@")
 
-  local regex_mod='::%%reserve%%::'
+  # 获取内核版本
+  kernel_version="$(ls -1 "$src_modules" | head -1)"
+
+  # 生成临时根目录以便 modinfo 调用
+  local tmp_rootfs
+  tmp_rootfs="$(mktemp -d "/tmp/tmp_rootfs_XXXXXXXX")"
+  mkdir "$tmp_rootfs/lib"
+  ln -s "$(realpath "$src_modules")" "$tmp_rootfs/lib/modules"
+
+  # 添加所有模块到 map 中
   local mod
   for mod in "${modules[@]}"; do
-    regex_mod="${regex_mod}\\|${mod}"
+    add_module "$tmp_rootfs" "$kernel_version" "$mod"
   done
-  # shellcheck disable=SC2185
-  (cd "$src_modules"; find -type f -regex ".*/\\($regex_mod\\)\\.ko\\(\\..+\\)?") | xargs -i \
-    install -Dm644 "$src_modules/{}" "$rootfs/lib/modules/{}"
+
+  # 复制所有所需模块到目标目录
+  for mod in "${!modpaths[@]}"; do
+    install -Dm644 "${modpaths[$mod]}" "${rootfs}${modpaths[$mod]:${#tmp_rootfs}}"
+  done
+
+  rm -rf "$tmp_rootfs"
 }
 
 cmd_help(){

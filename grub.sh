@@ -5,36 +5,32 @@ SHELLDIR="$(dirname "$(readlink -f "$0")")"
 
 print_grub_menuentry(){
   # 生成 grub.cfg 菜单入口
-  # $1 分区表类型 (dos/gpt)
-  # $2 search root command  搜索内核所在分区并设为 root 变量的 grub.cfg 语句
-  # $3 kernel path  内核路径
-  # $4 initramfs path  initramfs路径
-  # $5 menu title  显示标题
-  # $6 extra kernel param 额外内核参数
-  local pt_type="$1"
-  local search_root_cmd="$2"
-  local kernel_path="$3"
-  local initramfs_path="$4"
-  local title="$5"
-  local extra_param="$6"
-
-  local disk_mod="part_gpt"
-  [ "$pt_type" == "dos" ] && disk_mod="part_msdos"
+  # $1 search root command  搜索内核所在分区并设为 root 变量的 grub.cfg 语句
+  # $2 kernel path  内核路径
+  # $3 initramfs path  initramfs路径
+  # $4 menu title  显示标题
+  # $5 extra kernel param 额外内核参数
+  local search_root_cmd="$1"
+  local kernel_path="$2"
+  local initramfs_path="$3"
+  local title="$4"
+  local extra_param="$5"
 
   printf "
 menuentry '%s' {
 	load_video
 	set gfxpayload=keep
 	insmod gzio
-	insmod %s
+	insmod part_gpt
+	insmod part_msdos
 	insmod ext2
 	%s
 	echo 'Loading Linux linux ...'
-	linux	%s root=UUID=%s %s
+	linux	%s %s
 	echo 'Loading initial ramdisk ...'
 	initrd %s
 }
-" "$title" "$disk_mod" "$search_root_cmd" "$kernel_path" "$extra_param" "$initramfs_path"
+" "$title" "$search_root_cmd" "$kernel_path" "$extra_param" "$initramfs_path"
 }
 
 cmd_gen_config() {
@@ -48,7 +44,7 @@ cmd_install_legacy() {
   # $2 device  块设备
   local boot_directory="$1"
   local device="$2"
-  sudo grub-install --target=i386-pc --boot-directory="$boot_directory" "$device"
+  grub-install --target=i386-pc --boot-directory="$boot_directory" "$device"
 }
 
 cmd_install_uefi() {
@@ -57,7 +53,7 @@ cmd_install_uefi() {
   # $2 esp root  esp分区的挂载点
   local boot_directory="$1"
   local esp_root="$2"
-  sudo grub-install --target=x86_64-efi --removable --boot-directory="$boot_directory" --efi-directory="$esp_root"
+  grub-install --target=x86_64-efi --removable --boot-directory="$boot_directory" --efi-directory="$esp_root"
 }
 
 cmd_example() {
@@ -85,8 +81,8 @@ cmd_example() {
   sudo mount "$p_device" "$tmp_example_mnt"
 
   # 安装 grub
-  cmd_install_legacy "$tmp_example_mnt" "$loop_device"
-  cmd_install_uefi "$tmp_example_mnt" "$tmp_example_mnt"
+  sudo "$0" install_legacy "$tmp_example_mnt" "$loop_device"
+  sudo "$0" install_uefi "$tmp_example_mnt" "$tmp_example_mnt"
 
   # 卸载分区
   sudo umount "$tmp_example_mnt"

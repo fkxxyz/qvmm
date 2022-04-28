@@ -25,13 +25,15 @@ cmd_kernel_make() {
   # 创建 linux kernel 和 initramfs 到指定目录
   # $1 dist directory
   # $2 kernel id
+  # $@ 额外 docker build 参数
   dist="$1"
   id="$2"
   [ "$dist" ] || return 1
   [ "$id" ] || return 1
+  shift 2
   local tmp_modules
   tmp_modules="$(mktemp -d /tmp/qemu_vm_tmp_modules_XXXXXXX)"
-  "$SHELLDIR/boot.sh" build "$id" qemu "$dist/vmlinuz" "$dist/initramfs.img" "$tmp_modules/modules"
+  "$SHELLDIR/boot.sh" build "$id" qemu "$dist/vmlinuz" "$dist/initramfs.img" "$tmp_modules/modules" "$@"
 
   if [ "$NO_BUILD_KERNEL_MODULES_DISK" != "1" ]; then
     # 创建临时的模块的磁盘镜像
@@ -88,6 +90,9 @@ cmd_mkfs() {
     "ext4")
       mkfs.ext4 -F -O ^has_journal "$device" >/dev/null
       ;;
+    "vfat")
+      mkfs.vfat "$device" >/dev/null
+      ;;
     *)
       echo "Unsupported fs_type: $fs_type" >&2
   esac
@@ -95,8 +100,7 @@ cmd_mkfs() {
 
 cmd_build(){
   # 构建磁盘镜像
-  # $1 script
-  local SCRIPT="$1"
+  # $@ 额外 docker build 参数
 
   cmd_check_scheme
 
@@ -115,8 +119,10 @@ cmd_build(){
   eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
   local VM_UUID
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+  local VM_CUSTOM_BOOT
+  VM_CUSTOM_BOOT="$(jq -r '.custom_boot' <<< "$scheme_json")"
   local VM_INSTALLER
-  eval "VM_INSTALLER=\"$(jq -r '.installer' <<< "$scheme_json")\""
+  VM_INSTALLER="$(jq -r '.installer' <<< "$scheme_json")"
 
   # 读取 volume
   declare -A VM_VOLUME_MAP
@@ -153,8 +159,10 @@ cmd_build(){
   # 删除所有虚拟机的内核模块磁盘的快照
   find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
 
-  # 建立 kernel 和 initramfs
-  cmd_kernel_make "$VM_PATH" "$VM_KERNEL_ID"
+  if [ "$VM_CUSTOM_BOOT" == "null" ]; then
+    # 建立 kernel 和 initramfs
+    cmd_kernel_make "$VM_PATH" "$VM_KERNEL_ID" "$@"
+  fi
 
   # 从方案读取到所有磁盘配置
   local line
@@ -200,7 +208,12 @@ cmd_build(){
     nbd_device_list+=("$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$tmp_disk_path")")
   done
 
-  # 对所有磁盘进行分区，并挂载
+  # 确定引导盘设备
+  local BOOT_DEVICE="${nbd_device_list[0]}"
+
+  # 对所有磁盘进行分区，并格式化，读取挂载点
+  declare -A mount_points_map
+  local mount_point_keys=''
   local partition_fs_type_list partition_size_list partition_mount_point_list
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     if [ "${disk_system_list[$i]}" != "true" ]; then
@@ -249,17 +262,30 @@ cmd_build(){
       sudo "$0" mkfs "${nbd_device_list[$i]}p$((j+1))" "${partition_fs_type_list[$j]}"
     done
 
-    # 挂载分区
+    # 记录挂载分区
     for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
-      sudo mkdir -p "${ROOTFS}${partition_mount_point_list[$j]}"
-      sudo mount "${nbd_device_list[$i]}p$((j+1))" "${ROOTFS}${partition_mount_point_list[$j]}"
+      mount_point_keys="${mount_point_keys}${ROOTFS}${partition_mount_point_list[$j]}
+"
+      mount_points_map["${ROOTFS}${partition_mount_point_list[$j]}"]="${nbd_device_list[$i]}p$((j+1))"
     done
   done
 
+  # 排序挂载分区
+  local mount_point
+  while read -r mount_point; do
+    [ "$mount_point" ] || continue
+    sudo mkdir -p "$mount_point"
+    sudo mount "${mount_points_map[$mount_point]}" "$mount_point"
+  done < <(echo "$mount_point_keys" | sort -u)
+
   # 生成 fstab 配置
   local fstab_str
-  fstab_str='/dev/sda /lib/modules ext4 rw,relatime 0 2
+  if [ "$VM_CUSTOM_BOOT" == "null" ]; then
+    fstab_str='/dev/sda /lib/modules ext4 rw,relatime 0 2
 '
+  else
+    fstab_str=''
+  fi
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     # 从方案读取到所有的分区配置
       local partition_fs_type_list=()
@@ -293,8 +319,9 @@ cmd_build(){
   done
 
   # 安装 rootfs
-  # shellcheck disable=SC2086
-  sudo $VM_INSTALLER
+  eval installer_str=\"$VM_INSTALLER\"
+  echo "install rootfs: $installer_str"
+  sudo bash -c "$installer_str"
 
   # 检查 init 程序
   if [ ! -x "${ROOTFS}/sbin/init" ] && [ ! -h "${ROOTFS}/sbin/init" ]; then
@@ -1286,6 +1313,8 @@ run a virtual machine.
   VM_APPEND="$(jq -r '.append' <<< "$scheme_json")"
   local VM_BRIDGE
   VM_BRIDGE="$(jq -r '.network.name' <<< "$scheme_json")"
+  local VM_CUSTOM_BOOT
+  VM_CUSTOM_BOOT="$(jq -r '.custom_boot' <<< "$scheme_json")"
 
   if [ ! "$memory_size" ]; then
     memory_size="$VM_MEMORY"
@@ -1365,10 +1394,12 @@ run a virtual machine.
   # 清理所有的 nbd 设备
   "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
 
-  # 确保内核模块的磁盘的快照存在
-  if [ ! -f "$vm_dir/kernel-modules.ext4.qcow2" ]; then
-    echo "build snapshot: $vm_dir/kernel-modules.ext4.qcow2"
-    qemu-img create -f qcow2 -b "$VM_PATH/kernel-modules.ext4.qcow2" -F qcow2 "$vm_dir/kernel-modules.ext4.qcow2"
+  if [ "$VM_CUSTOM_BOOT" == "null" ]; then
+    # 确保内核模块的磁盘的快照存在
+    if [ ! -f "$vm_dir/kernel-modules.ext4.qcow2" ]; then
+      echo "build snapshot: $vm_dir/kernel-modules.ext4.qcow2"
+      qemu-img create -f qcow2 -b "$VM_PATH/kernel-modules.ext4.qcow2" -F qcow2 "$vm_dir/kernel-modules.ext4.qcow2"
+    fi
   fi
 
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
@@ -1477,24 +1508,15 @@ run a virtual machine.
   # CPU 设置
   qemu_args+=("-smp" "4,sockets=4,cores=1,threads=1")
 
-  # 引导参数
-  if [ "$iso_file" ]; then
+  # 磁盘配置参数
+  if [ "$VM_CUSTOM_BOOT" == "null" ]; then
     qemu_args+=(
-      "-boot" "d"
-      "-cdrom" "$iso_file"
+      "-drive" "file=$vm_dir/kernel-modules.ext4.qcow2,format=qcow2,index=0,media=disk"
     )
-  else
-    # 内核配置参数
-    qemu_args+=(
-      "-kernel" "$VM_PATH/vmlinuz"
-      "-initrd" "$VM_PATH/initramfs.img"
+    kernel_args+=(
+      "lib_modules=/dev/sda"
     )
   fi
-
-  # 磁盘配置参数
-  qemu_args+=(
-    "-drive" "file=$vm_dir/kernel-modules.ext4.qcow2,format=qcow2,index=0,media=disk"
-  )
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     qemu_args+=(
       "-drive" "file=$vm_dir/disk-${disk_id_list[$i]}.qcow2,format=qcow2,index=$((i+1)),media=disk,if=virtio"
@@ -1558,7 +1580,7 @@ run a virtual machine.
       "-boot" "d"
       "-cdrom" "$iso_file"
     )
-  else
+  elif [ "$VM_CUSTOM_BOOT" == "null" ]; then
     # 内核配置参数
     qemu_args+=(
       "-kernel" "$VM_PATH/vmlinuz"

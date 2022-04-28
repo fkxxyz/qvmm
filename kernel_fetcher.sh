@@ -15,12 +15,14 @@ cmd_fetch() {
   # $1 id
   # $2 目的内核位置
   # $3 目的模块位置
+  # $@ 额外 docker build 参数
   local id="$1"
   local dest_kernel="$2"
   local dest_modules="$3"
   [ "$id" ] || return 1
   [ "$dest_kernel" ] || return 1
   [ "$dest_modules" ] || return 1
+  shift 3
   if [ ! -f "${SHELLDIR}/kernel/${id}.Dockerfile" ]; then
     echo "Unsupported kernel: $id" >&2
     return 1
@@ -32,7 +34,7 @@ cmd_fetch() {
 
   # 创建镜像
   local kernel_image_tag="qemu-kernel/$id:latest"
-  docker image build -t "$kernel_image_tag" - < "${SHELLDIR}/kernel/${id}.Dockerfile"
+  docker image build -t "$kernel_image_tag" "$@" - < "${SHELLDIR}/kernel/${id}.Dockerfile"
 
   # 从镜像中复制出内核和模块
   local container
@@ -52,7 +54,7 @@ linux kernel downloader.
 Commands:
   list                  list supported kernels'"'"' id
 
-  fetch <kernel_id> <dest_kernel_path> <dest_module_path>
+  fetch <kernel_id> <dest_kernel_path> <dest_module_path> <docker_build_args>...
 
   help
 ' "$0"

@@ -11,6 +11,7 @@ cmd_build() {
   # $3 输出 kernel 的路径
   # $4 输出 initramfs.img 的路径
   # $5 输出 modules 的路径
+  # $@ 额外 docker build 参数
   local kernel_id="$1"
   local config_id="$2"
   local dest_kernel="$3"
@@ -21,6 +22,7 @@ cmd_build() {
   [ "$dest_kernel" ] || return 1
   [ "$dest_initramfs" ] || return 1
   [ "$modules" ] || return 1
+  shift 5
   if [ ! -f "${SHELLDIR}/boot/${config_id}.sh" ]; then
     echo "Unsupported kernel: $id" >&2
     return 1
@@ -32,7 +34,7 @@ cmd_build() {
   source "$SHELLDIR/boot/${config_id}.sh"
 
   # 拉取内核
-  "$SHELLDIR/kernel_fetcher.sh" fetch "$kernel_id" "$dest_kernel" "$modules"
+  "$SHELLDIR/kernel_fetcher.sh" fetch "$kernel_id" "$dest_kernel" "$modules" "$@"
 
   # 生成 initramfs.img
   tmp_rootfs="$(mktemp -d /tmp/tmp_initramfs_rootfs_XXXXXXX)"
@@ -44,6 +46,71 @@ cmd_build() {
   install -Dm755 /dev/stdin "$tmp_rootfs/init" <<< "$boot_init"
   "$SHELLDIR/initramfs.sh" make "$tmp_rootfs" "$dest_initramfs"
   rm -rf "$tmp_rootfs"
+}
+
+cmd_boot() {
+  # $1 kernel id
+  # $2 config id
+  # $3 引导器（如 grub）
+  # $4 目标 esp 目录
+  # $5 目标 rootfs
+  # $6 引导设备
+  # $@ 额外 docker build 参数
+  local kernel_id="$1"
+  local config_id="$2"
+  local bootloader="$3"
+  local esp="$4"
+  local rootfs="$5"
+  local boot_device="$6"
+  [ "$kernel_id" ] || return 1
+  [ "$config_id" ] || return 1
+  [ "$bootloader" ] || return 1
+  [ "$esp" ] || return 1
+  [ "$rootfs" ] || return 1
+  [ "$boot_device" ] || return 1
+  shift 6
+
+  # 目前只支持 grub
+  if [ "$bootloader" != "grub" ]; then
+    echo "Unsupported bootloader: $bootloader" >&2
+    return 1
+  fi
+
+  # 检查 ESP 分区
+  local esp_s="${esp//\//\\\/}"
+  local esp_device
+  esp_device="$(mount | sed -nE "/.* on $esp_s /{s/(.*) on $esp_s .*/\\1/g;p}")"
+  if [ ! "$esp_device" ]; then
+    echo "not a mount point: $esp" >&2
+    return 1
+  fi
+
+  # 检查 rootfs 分区
+  echo "$rootfs"
+  local rootfs_s="${rootfs//\//\\\/}"
+  local rootfs_device
+  rootfs_device="$(mount | sed -nE "/.* on $rootfs_s /{s/(.*) on $rootfs_s .*/\\1/g;p}")"
+  if [ ! "$rootfs_device" ]; then
+    echo "not a mount point: $rootfs" >&2
+    return 1
+  fi
+
+  # 获取 rootfs 分区的 uuid
+  local rootfs_uuid
+  rootfs_uuid="$(lsblk "$rootfs_device" -n -o UUID)"
+
+  # 安装 grub
+  if [ "$boot_device" ]; then
+    sudo "$SHELLDIR/grub.sh" install_legacy "$esp" "$boot_device"
+  fi
+  sudo "$SHELLDIR/grub.sh" install_uefi "$esp" "$esp"
+
+  # 安装内核与 initramfs
+  cmd_build "$kernel_id" "$config_id" "$esp/vmlinuz" "$esp/initramfs.img" "$rootfs/lib/modules" "$@"
+
+  # 生成 grub.cfg
+  "$SHELLDIR/grub.sh" gen_config '' "/vmlinuz" "/initramfs.img" "$kernel_id" "root=UUID=$rootfs_uuid console=ttyS0" | \
+    sudo install -Dm644 /dev/stdin "$esp/grub/grub.cfg"
 }
 
 cmd_run() {
@@ -73,6 +140,7 @@ linux boot writer.
 
 Commands:
   build
+  boot
   run <kernel> <initramfs> <dos|gpt> <qemu_args>...
 
   help

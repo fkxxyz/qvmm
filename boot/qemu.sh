@@ -17,6 +17,7 @@ boot_modules=(
     mbcache
     jbd2
     crc16
+  vfat
   9pnet_virtio
   9p
     9pnet
@@ -51,6 +52,7 @@ modprobe virtio_blk
 modprobe ahci
 modprobe sd_mod
 modprobe ext4
+modprobe vfat
 modprobe crc32c_generic
 modprobe 9pnet_virtio
 modprobe 9p
@@ -62,15 +64,26 @@ modprobe 9p
 
 echo "prepare switch_root ..."
 mkdir -p /new_root
-mount -t ext4 /dev/vda1 /new_root
-
-echo "prepare /lib/modules ..."
-mkdir -p /new_root/lib/modules
-while [ ! -b /dev/sda ]; do
-  echo "Error: no /dev/sda" >&2
+root="$(sed -nE "/\\broot=([^[:space:]]*)\\b/{s/.*\\broot=([^[:space:]]*)\\b.*/\\1/g;p}" /proc/cmdline)"
+if [ ! "$root" ]; then
+  root="/dev/vda1"
+fi
+while ! mount "$root" /new_root; do
+  echo "Error: mount failed: $root" >&2
   ash
 done
-mount -t ext4 /dev/sda /new_root/lib/modules
+
+echo -n "prepare /lib/modules ..."
+lib_modules="$(sed -nE "/\\blib_modules=([^[:space:]]*)\\b/{s/.*\\broot=([^[:space:]]*)\\b.*/\\1/g;p}" /proc/cmdline)"
+if [ "$lib_modules" ]; then
+  mkdir -p /new_root/lib/modules
+  while ! mount -t ext4 "$lib_modules" /new_root/lib/modules; do
+    echo "Error: mount failed: $lib_modules" >&2
+    ash
+  done
+else
+  echo " skip."
+fi
 
 echo "prepare hostname ..."
 if grep -Eq "(^|.*[[:space:]])systemd\\.hostname=" "/proc/cmdline"; then
