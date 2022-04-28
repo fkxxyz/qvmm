@@ -100,7 +100,10 @@ cmd_mkfs() {
 
 cmd_build(){
   # 构建磁盘镜像
+  # $1 script
   # $@ 额外 docker build 参数
+  local SCRIPT="$1"
+  shift 1 || true
 
   cmd_check_scheme
 
@@ -1309,6 +1312,8 @@ run a virtual machine.
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
   local VM_MEMORY
   VM_MEMORY="$(jq -r '.memory' <<< "$scheme_json")"
+  local VM_UEFI
+  VM_UEFI="$(jq -r '.uefi' <<< "$scheme_json")"
   local VM_APPEND
   VM_APPEND="$(jq -r '.append' <<< "$scheme_json")"
   local VM_BRIDGE
@@ -1507,6 +1512,11 @@ run a virtual machine.
 
   # CPU 设置
   qemu_args+=("-smp" "4,sockets=4,cores=1,threads=1")
+
+  # bios 设置
+  if [ "$VM_UEFI" == "true" ]; then
+    qemu_args+=("-bios" "/usr/share/ovmf/x64/OVMF.fd")
+  fi
 
   # 磁盘配置参数
   if [ "$VM_CUSTOM_BOOT" == "null" ]; then

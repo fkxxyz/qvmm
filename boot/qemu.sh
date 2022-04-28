@@ -1,26 +1,15 @@
 
 boot_modules=(
   virtio_pci
-    virtio_ring
-    virtio
   virtio_blk
   sd_mod
-    scsi_mod
-    t10-pi
-      crc-t10dif
-        crct10dif_common
   ahci
-    libahci
-    libata
-      scsi_mod
   ext4
-    mbcache
-    jbd2
-    crc16
   vfat
+  nls_cp437
+  nls_ascii
   9pnet_virtio
   9p
-    9pnet
   crc32c_generic
 )
 
@@ -53,6 +42,8 @@ modprobe ahci
 modprobe sd_mod
 modprobe ext4
 modprobe vfat
+modprobe nls_cp437
+modprobe nls_ascii
 modprobe crc32c_generic
 modprobe 9pnet_virtio
 modprobe 9p

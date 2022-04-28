@@ -10,6 +10,21 @@ cmd_list() {
   ls -1 "$SHELLDIR/kernel" | sed -nE '/.+\.Dockerfile/{s/(.+)\.Dockerfile/\1/g;p}'
 }
 
+cmd_image() {
+  # 创建镜像
+  # $1 id
+  # $@ 额外 docker build 参数
+  local id="$1"
+  [ "$id" ] || return 1
+  shift 1
+  if [ ! -f "${SHELLDIR}/kernel/${id}.Dockerfile" ]; then
+    echo "Unsupported kernel: $id" >&2
+    return 1
+  fi
+  local kernel_image_tag="qemu-kernel/$id:latest"
+  docker image build -t "$kernel_image_tag" "$@" - < "${SHELLDIR}/kernel/${id}.Dockerfile"
+}
+
 cmd_fetch() {
   # 拉取内核
   # $1 id
@@ -23,20 +38,16 @@ cmd_fetch() {
   [ "$dest_kernel" ] || return 1
   [ "$dest_modules" ] || return 1
   shift 3
-  if [ ! -f "${SHELLDIR}/kernel/${id}.Dockerfile" ]; then
-    echo "Unsupported kernel: $id" >&2
-    return 1
-  fi
   if [ -e "$dest_modules" ]; then
     echo "Already exists: $dest_modules" >&2
     return 1
   fi
 
   # 创建镜像
-  local kernel_image_tag="qemu-kernel/$id:latest"
-  docker image build -t "$kernel_image_tag" "$@" - < "${SHELLDIR}/kernel/${id}.Dockerfile"
+  cmd_image "$id" "$@"
 
   # 从镜像中复制出内核和模块
+  local kernel_image_tag="qemu-kernel/$id:latest"
   local container
   container="qemu_vm_tmp_container_$(date '+%F-%H-%M-%S-%N')"
   docker container create --name "$container" "$kernel_image_tag" ''
