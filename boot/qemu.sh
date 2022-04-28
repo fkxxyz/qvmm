@@ -64,7 +64,7 @@ modprobe 9p
 
 echo "prepare switch_root ..."
 mkdir -p /new_root
-root="$(sed -nE "/\\broot=([^[:space:]]*)\\b/{s/.*\\broot=([^[:space:]]*)\\b.*/\\1/g;p}" /proc/cmdline)"
+root="$(sed -nE "/\\broot=([^[:space:]]*)/{s/.*\\broot=([^[:space:]]*).*/\\1/g;p}" /proc/cmdline)"
 if [ ! "$root" ]; then
   root="/dev/vda1"
 fi
@@ -74,7 +74,7 @@ while ! mount "$root" /new_root; do
 done
 
 echo -n "prepare /lib/modules ..."
-lib_modules="$(sed -nE "/\\blib_modules=([^[:space:]]*)\\b/{s/.*\\broot=([^[:space:]]*)\\b.*/\\1/g;p}" /proc/cmdline)"
+lib_modules="$(sed -nE "/\\blib_modules=([^[:space:]]*)/{s/.*\\blib_modules=([^[:space:]]*).*/\\1/g;p}" /proc/cmdline)"
 if [ "$lib_modules" ]; then
   mkdir -p /new_root/lib/modules
   while ! mount -t ext4 "$lib_modules" /new_root/lib/modules; do
