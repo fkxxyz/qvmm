@@ -50,7 +50,7 @@ cmd_connect() {
   mkdir -p "$CONNECTED_NBD_DIR"
   
   # 加载 nbd 模块
-  if [ ! -f "/sys/class/block/nbd0" ]; then
+  if [ ! -e "/sys/class/block/nbd0" ]; then
     sudo modprobe nbd
   fi
   

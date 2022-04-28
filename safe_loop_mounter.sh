@@ -54,7 +54,7 @@ cmd_connect() {
   mkdir -p "$CONNECTED_LOOP_DIR"
   
   # 加载 nbd 模块
-  if [ ! -f "/sys/class/block/loop0" ]; then
+  if [ ! -d "/sys/class/block/loop0" ]; then
     sudo modprobe loop
   fi
   
