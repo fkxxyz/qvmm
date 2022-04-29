@@ -1224,7 +1224,9 @@ cmd_par() {
 
 cmd_mon() {
   # $1 name
+  # $2 cmd
   local name="$1"
+  local cmd="$2"
   test "$name"
 
   cmd_check_scheme
@@ -1255,7 +1257,11 @@ cmd_mon() {
     return 1
   fi
 
-  exec socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.monitor"
+  if [ "$cmd" ]; then
+    echo "$cmd" | socat - unix-connect:"$vm_dir/.monitor"
+  else
+    socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.monitor"
+  fi
 }
 
 cmd_run() {
@@ -1623,6 +1629,79 @@ run a virtual machine.
     trap "" SIGINT
     exec socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.serial"
   fi
+}
+
+cmd_usb_list() {
+  # 获取 qemu 的参数
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_mon "$name" 'info block' | sed -nE '/^drive-usb-disk-/{s/^drive-usb-disk-([[:digit:]]*)/\1/g;p}'
+}
+
+cmd_usb_add() {
+  # 获取 qemu 的参数
+  # $1 name
+  # $2 type  虚拟磁盘类型 qcow2|raw
+  # $3 path  虚拟磁盘路径
+  local name="$1"
+  local type="$2"
+  local path="$3"
+  test "$name"
+  test "$type"
+  test "$path"
+
+  declare -A usbs
+  local i
+  while read -r i; do
+    usbs["$i"]=1
+  done < <(cmd_mon "$name" 'info block' | sed -nE '/^drive-usb-disk-/{s/^drive-usb-disk-([[:digit:]]*) .*/\1/g;p}')
+  i=1
+  while [ "${usbs["$i"]}" == 1 ]; do
+    i=$((i+1))
+  done
+
+  cmd_mon "$name" "drive_add 0 file=$path,format=$type,id=drive-usb-disk-$i,if=none
+device_add usb-storage,drive=drive-usb-disk-$i,id=usb-disk-$i"
+}
+
+cmd_usb_del() {
+  # 获取 qemu 的参数
+  # $1 name
+  # $2 i
+  local name="$1"
+  local i="$2"
+  test "$name"
+  test "$i"
+
+  cmd_mon "$name" "device_del usb-disk-$i
+drive_del drive-usb-disk-$i"
+}
+
+cmd_usb_help() {
+  printf 'Usage: %s usb COMMAND
+Virtial machine usb device manager
+
+Commands:
+  list                  list all usb device
+  add                   add a usb device
+  del                   del a usb device
+
+  help
+' "$0"
+}
+
+cmd_usb() {
+  local cmd="$1"
+  shift 2>/dev/null || true
+  [ "$cmd" == "" ] && cmd=help  # default command
+  [ "$cmd" == "-h" ] || [ "$cmd" == "--help" ] && cmd=help
+  if ! type "cmd_usb_$cmd" >/dev/null 2>&1; then
+    cmd_usb_help
+    return 1
+  fi
+  cmd_usb_$cmd "$@"
 }
 
 cmd_cmdline() {

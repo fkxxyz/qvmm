@@ -49,6 +49,7 @@ cmd_build() {
 }
 
 cmd_boot() {
+  # 为 rootfs 安装内核、initramfs、grub 引导
   # $1 kernel id
   # $2 config id
   # $3 引导器（如 grub）
@@ -113,6 +114,58 @@ cmd_boot() {
     sudo install -Dm644 /dev/stdin "$esp/grub/grub.cfg"
 }
 
+cmd_iso() {
+  # 生成 grub + busybox 的示例 iso
+  # $1 kernel id
+  # $2 dest_iso  输出 iso 文件
+  local kernel_id="$1"
+  local dest_iso="$2"
+  [ "$kernel_id" ] || return 1
+  [ "$dest_iso" ] || return 1
+
+  # 建立临时目录
+  local tmp_isofs
+  tmp_isofs="$(mktemp -d /tmp/tmp_isofs_XXXXXXXX)"
+
+  # 建立 busybox 的 rootfs
+  "$SHELLDIR/busybox_rootfs.sh" build "$tmp_isofs/rootfs"
+  touch "$tmp_isofs/rootfs/etc/fstab"
+
+  # 安装内核与 initramfs
+  rm -rf "$tmp_isofs/rootfs/lib/modules"
+  cmd_build "$kernel_id" iso "$tmp_isofs/vmlinuz" "$tmp_isofs/initramfs.img" "$tmp_isofs/rootfs/lib/modules"
+  # rm -rf "$tmp_isofs/rootfs/lib/modules"
+
+  # 生成 rootfs 的 squashfs 文件
+  (cd "$tmp_isofs/rootfs"; mksquashfs . ../rootfs.sfs)
+  rm -rf "$tmp_isofs/rootfs"
+
+  # 安装 grub
+  local label="BUSYBOX"
+  "$SHELLDIR/grub.sh" install_iso_uefi "$tmp_isofs" "$label"
+
+  # 生成 grub.cfg
+  "$SHELLDIR/grub.sh" gen_config 'search --file --set=root /rootfs.sfs
+	probe --set=iso_uuid --fs-uuid ${root}' "/vmlinuz" "/initramfs.img" "busybox" \
+    "iso_root=LABEL=${label} root_img=rootfs.sfs" | \
+    install -Dm644 /dev/stdin "$tmp_isofs/grub/grub.cfg"
+
+  # 制作出 iso
+  mkisofs -o "$dest_iso" \
+    -R -J -d -N \
+    -hide-rr-moved \
+    -no-emul-boot \
+    -eltorito-platform efi \
+    -eltorito-boot EFI/BOOT/efiboot.img \
+    -V "$label" \
+    -A "EFI Boot ISO Test"  \
+    "$tmp_isofs"
+  # grub-mkrescue -o "$dest_iso" "$tmp_isofs"
+
+  # 清理临时目录
+  rm -rf "$tmp_isofs"
+}
+
 cmd_run() {
   # 用 qemu 测试示例虚拟磁盘
   # $1 内核路径  示例磁盘路径
@@ -123,14 +176,15 @@ cmd_run() {
   local pt_type="$3"
   shift 3
   qemu_args=(
-    -m 512
+    -m 2048
+    -smp 4,sockets=4,cores=1,threads=1
     -machine "pc-q35-5.1,accel=kvm"
     "-kernel" "$kernel"
     "-initrd" "$initramfs"
   )
   [ "$pt_type" == "gpt" ] && qemu_args+=(-bios /usr/share/ovmf/x64/OVMF.fd)
   exec qemu-system-x86_64 \
-    "${qemu_args[@]}"
+    "${qemu_args[@]}" \
     "$@"
 }
 

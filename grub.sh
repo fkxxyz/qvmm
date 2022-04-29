@@ -18,12 +18,6 @@ print_grub_menuentry(){
 
   printf "
 menuentry '%s' {
-	load_video
-	set gfxpayload=keep
-	insmod gzio
-	insmod part_gpt
-	insmod part_msdos
-	insmod ext2
 	%s
 	echo 'Loading Linux linux ...'
 	linux	%s %s
@@ -54,6 +48,65 @@ cmd_install_uefi() {
   local boot_directory="$1"
   local esp_root="$2"
   grub-install --target=x86_64-efi --removable --boot-directory="$boot_directory" --efi-directory="$esp_root"
+}
+
+cmd_install_iso_uefi() {
+  # UEFI 方式引导 iso 中的 grub 的安装
+  # $1 iso root  iso 根目录
+  # $2 iso label  iso 标签
+  local iso_root="$1"
+  local iso_label="$2"
+  [ "$iso_root" ] || return 1
+  [ "$iso_label" ] || return 1
+
+  # 参考 https://github.com/syzdek/efibootiso
+
+  # 创建 bootx64.efi
+  install -Dm644 /dev/null "$iso_root/EFI/BOOT/bootx64.efi"
+  printf '
+insmod all_video
+insmod efi_gop
+insmod efi_uga
+insmod video_bochs
+insmod video_cirrus
+
+insmod iso9660
+insmod udf
+
+search --no-floppy --label %s --set root
+set prefix=($root)/grub
+
+configfile /grub.cfg
+' "$iso_label" | install -Dm644 /dev/stdin "$iso_root/EFI/BOOT/grub-stub.cfg"
+  grub-mkimage \
+    -o "$iso_root/EFI/BOOT/bootx64.efi" \
+    -c "$iso_root/EFI/BOOT/grub-stub.cfg" \
+    -p /grub \
+    -O x86_64-efi \
+    efi_gop efi_uga efinet \
+    all_video video video_bochs video_cirrus video_fb videoinfo \
+    serial \
+    terminfo terminal \
+    search search_fs_file search_fs_uuid search_label \
+    udf iso9660 ext2 fat exfat ntfs hfsplus \
+    part_gpt part_msdos msdospart lvm diskfilter parttool probe \
+    normal \
+    acpi ohci uhci ahci ehci \
+    cat ls chain configfile echo halt reboot \
+    ls lsefimmap lsefisystab lsmmap lspci lsacpi lssal \
+    linux
+  rm -rf "$iso_root/grub/x86_64-efi"
+  rm -rf "$iso_root/EFI/BOOT/grub-stub.cfg"
+  mkdir -p "$iso_root/grub/x86_64-efi"
+  cp /usr/lib64/grub/x86_64-efi/*.mod "$iso_root/grub/x86_64-efi"
+
+  # 创建 esp 分区镜像
+  dd if=/dev/zero of="$iso_root/EFI/BOOT/efiboot.img" bs=512 count=5760
+  mkfs.msdos -F 12 -n "$iso_label" "$iso_root/EFI/BOOT/efiboot.img"
+  mmd -i "$iso_root/EFI/BOOT/efiboot.img" ::EFI
+  mmd -i "$iso_root/EFI/BOOT/efiboot.img" ::EFI/BOOT
+  mcopy -i "$iso_root/EFI/BOOT/efiboot.img" "$iso_root/EFI/BOOT/bootx64.efi" ::EFI/BOOT/bootx64.efi
+  rm "$iso_root/EFI/BOOT/bootx64.efi"
 }
 
 cmd_example() {
@@ -110,6 +163,34 @@ cmd_run() {
     "$@"
 }
 
+cmd_iso() {
+  # 生成示例 iso
+  # $1 iso  输出示例iso路径
+  local dest_iso="$1"
+
+  # 建立临时目录
+  local tmp_isofs
+  tmp_isofs="$(mktemp -d /tmp/tmp_isofs_XXXXXXXX)"
+
+  # 安装 grub
+  local label="GRUB"
+  cmd_install_iso_uefi "$tmp_isofs" "$label"
+
+  # 制作出 iso
+  mkisofs -o "$dest_iso" \
+    -R -J -d -N \
+    -hide-rr-moved \
+    -no-emul-boot \
+    -eltorito-platform efi \
+    -eltorito-boot EFI/BOOT/efiboot.img \
+    -V "$label" \
+    -A "EFI Boot ISO Test"  \
+    "$tmp_isofs"
+
+  # 清理临时目录
+  rm -rf "$tmp_isofs"
+}
+
 cmd_help(){
   printf 'Usage: %s COMMAND
 Virtial machines manager.
@@ -120,6 +201,7 @@ Commands:
 
   install_legacy <boot_directory> <device>
   install_uefi <boot_directory> <esp_root>
+  install_iso_uefi <iso_root> <iso_label>
 
   example <disk_img>
   run <disk_img> <dos|gpt> <qemu_args>...

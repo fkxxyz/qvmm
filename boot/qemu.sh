@@ -1,16 +1,28 @@
 
 boot_modules=(
-  virtio_pci
-  virtio_blk
   sd_mod
+  scsi_mod
   ahci
   ext4
   vfat
   nls_cp437
   nls_ascii
+  crc32c_generic
+  usb_storage
+  ehci_hcd
+  uhci_hcd
+
+  virtio_pci
+  virtio_blk
   9pnet_virtio
   9p
-  crc32c_generic
+
+  squashfs
+  overlay
+  cdrom
+  sr_mod
+  isofs
+  loop
 )
 
 boot_init='#!/usr/bin/busybox ash
@@ -36,17 +48,29 @@ set -- $(cat /proc/cmdline)
 echo "loading modules ..."
 
 # block & filesystem
-modprobe virtio_pci
-modprobe virtio_blk
-modprobe ahci
 modprobe sd_mod
+modprobe scsi_mod
+modprobe ahci
 modprobe ext4
 modprobe vfat
 modprobe nls_cp437
 modprobe nls_ascii
 modprobe crc32c_generic
+modprobe usb_storage
+modprobe ehci_hcd
+modprobe uhci_hcd
+
+modprobe virtio_pci
+modprobe virtio_blk
 modprobe 9pnet_virtio
 modprobe 9p
+
+modprobe squashfs
+modprobe overlay
+modprobe cdrom
+modprobe sr_mod
+modprobe isofs
+modprobe loop
 
 # keyboard
 #modprobe atkbd
