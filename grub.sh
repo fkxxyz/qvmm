@@ -18,6 +18,12 @@ print_grub_menuentry(){
 
   printf "
 menuentry '%s' {
+	load_video
+	set gfxpayload=keep
+	insmod gzio
+	insmod part_gpt
+	insmod part_msdos
+	insmod ext2
 	%s
 	echo 'Loading Linux linux ...'
 	linux	%s %s
@@ -95,8 +101,10 @@ configfile /grub.cfg
     cat ls chain configfile echo halt reboot \
     ls lsefimmap lsefisystab lsmmap lspci lsacpi lssal \
     linux
-  rm -rf "$iso_root/grub/x86_64-efi"
   rm -rf "$iso_root/EFI/BOOT/grub-stub.cfg"
+
+  # 复制 grub 文件
+  rm -rf "$iso_root/grub/x86_64-efi"
   mkdir -p "$iso_root/grub/x86_64-efi"
   cp /usr/lib64/grub/x86_64-efi/*.mod "$iso_root/grub/x86_64-efi"
 

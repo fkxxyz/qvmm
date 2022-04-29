@@ -134,7 +134,7 @@ cmd_iso() {
   # 安装内核与 initramfs
   rm -rf "$tmp_isofs/rootfs/lib/modules"
   cmd_build "$kernel_id" iso "$tmp_isofs/vmlinuz" "$tmp_isofs/initramfs.img" "$tmp_isofs/rootfs/lib/modules"
-  # rm -rf "$tmp_isofs/rootfs/lib/modules"
+  rm -rf "$tmp_isofs/rootfs/lib/modules"
 
   # 生成 rootfs 的 squashfs 文件
   (cd "$tmp_isofs/rootfs"; mksquashfs . ../rootfs.sfs)
