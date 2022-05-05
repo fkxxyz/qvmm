@@ -142,25 +142,25 @@ cmd_iso() {
 
   # 安装 grub
   local label="BUSYBOX"
-  "$SHELLDIR/grub.sh" install_iso_uefi "$tmp_isofs" "$label"
+  # "$SHELLDIR/grub.sh" install_iso_uefi "$tmp_isofs" "$label"
 
   # 生成 grub.cfg
   "$SHELLDIR/grub.sh" gen_config 'search --file --set=root /rootfs.sfs
 	probe --set=iso_uuid --fs-uuid ${root}' "/vmlinuz" "/initramfs.img" "busybox" \
     "iso_root=LABEL=${label} root_img=rootfs.sfs" | \
-    install -Dm644 /dev/stdin "$tmp_isofs/grub/grub.cfg"
+    install -Dm644 /dev/stdin "$tmp_isofs/boot/grub/grub.cfg"
 
   # 制作出 iso
-  mkisofs -o "$dest_iso" \
-    -R -J -d -N \
-    -hide-rr-moved \
-    -no-emul-boot \
-    -eltorito-platform efi \
-    -eltorito-boot EFI/BOOT/efiboot.img \
-    -V "$label" \
-    -A "EFI Boot ISO Test"  \
-    "$tmp_isofs"
-  # grub-mkrescue -o "$dest_iso" "$tmp_isofs"
+  # mkisofs -o "$dest_iso" \
+  #  -R -J -d -N \
+  #  -hide-rr-moved \
+  #  -no-emul-boot \
+  #  -eltorito-platform efi \
+  #  -eltorito-boot EFI/BOOT/efiboot.img \
+  #  -V "$label" \
+  #  -A "EFI Boot ISO Test"  \
+  #  "$tmp_isofs"
+  grub-mkrescue -o "$dest_iso" "$tmp_isofs" -- -volid "$label"
 
   # 清理临时目录
   rm -rf "$tmp_isofs"
