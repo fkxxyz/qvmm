@@ -137,7 +137,7 @@ cmd_iso() {
   rm -rf "$tmp_isofs/rootfs/lib/modules"
 
   # 生成 rootfs 的 squashfs 文件
-  (cd "$tmp_isofs/rootfs"; mksquashfs . ../rootfs.sfs)
+  (cd "$tmp_isofs/rootfs"; fakeroot mksquashfs . ../rootfs.sfs)
   rm -rf "$tmp_isofs/rootfs"
 
   # 安装 grub

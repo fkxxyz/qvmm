@@ -328,9 +328,9 @@ cmd_build(){
 
   # 检查 init 程序
   if [ ! -x "${ROOTFS}/sbin/init" ] && [ ! -h "${ROOTFS}/sbin/init" ]; then
-    echo "no init file in rootfs. please check installer script." >&2
-    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
-    return 1
+    echo "Warnning: no init file in rootfs. please check installer script." >&2
+    # "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+    # return 1
   fi
 
   # 写入 fstab
@@ -1421,6 +1421,7 @@ run a virtual machine.
     if [ "${disk_system_list[$i]}" == "true" ]; then
       # 是系统磁盘，创建快照
       echo "build snapshot: $disk_path"
+      echo qemu-img create -f qcow2 -b "$VM_PATH/disk-${disk_id_list[$i]}.qcow2" -F qcow2 "$disk_path"
       qemu-img create -f qcow2 -b "$VM_PATH/disk-${disk_id_list[$i]}.qcow2" -F qcow2 "$disk_path"
     else
       # 是数据磁盘，创建磁盘
@@ -1525,6 +1526,7 @@ run a virtual machine.
   fi
 
   # 磁盘配置参数
+  local i=0
   if [ "$VM_CUSTOM_BOOT" == "null" ]; then
     qemu_args+=(
       "-drive" "file=$vm_dir/kernel-modules.ext4.qcow2,format=qcow2,index=0,media=disk"
@@ -1532,10 +1534,11 @@ run a virtual machine.
     kernel_args+=(
       "lib_modules=/dev/sda"
     )
+    i=1
   fi
-  for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
+  for ((; i < ${#disk_id_list[@]}; i++)); do
     qemu_args+=(
-      "-drive" "file=$vm_dir/disk-${disk_id_list[$i]}.qcow2,format=qcow2,index=$((i+1)),media=disk,if=virtio"
+      "-drive" "file=$vm_dir/disk-${disk_id_list[$i]}.qcow2,format=qcow2,index=$i,media=disk,if=virtio"
     )
   done
 
