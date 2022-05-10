@@ -6,7 +6,8 @@ RUN printf 'deb http://mirrors.bfsu.edu.cn/debian sid main contrib non-free\n' >
     apt-get -o "Acquire::https::Verify-Peer=false" update && \
     apt-get -o "Acquire::https::Verify-Peer=false" install -y ca-certificates && \
     apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* && \
+    sed -i 's/http:/https:/g' /etc/apt/sources.list
 
 RUN apt-get update
 
