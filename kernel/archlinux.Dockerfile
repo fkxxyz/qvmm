@@ -1,7 +1,7 @@
 FROM archlinux:latest
 
 # 源
-RUN printf 'Server = https://mirrors.bfsu.edu.cn/archlinux/$repo/os/$arch\n' >/etc/pacman.d/mirrorlist
+RUN printf 'Server = https://mirrors.cqu.edu.cn/archlinux/$repo/os/$arch\n' >/etc/pacman.d/mirrorlist
 RUN pacman -Sy
 
 # 安装内核

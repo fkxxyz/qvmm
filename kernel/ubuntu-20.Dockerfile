@@ -1,7 +1,7 @@
 FROM ubuntu:20.04
 
 # 源
-RUN printf 'deb http://mirrors.bfsu.edu.cn/ubuntu focal main restricted universe multiverse\ndeb http://mirrors.bfsu.edu.cn/ubuntu/ focal-updates main restricted universe multiverse\ndeb http://mirrors.bfsu.edu.cn/ubuntu/ focal-backports main restricted universe multiverse\ndeb http://mirrors.bfsu.edu.cn/ubuntu/ focal-security main restricted universe multiverse\n' > /etc/apt/sources.list && \
+RUN printf 'deb http://mirrors.cqu.edu.cn/ubuntu focal main restricted universe multiverse\ndeb http://mirrors.cqu.edu.cn/ubuntu/ focal-updates main restricted universe multiverse\ndeb http://mirrors.cqu.edu.cn/ubuntu/ focal-backports main restricted universe multiverse\ndeb http://mirrors.cqu.edu.cn/ubuntu/ focal-security main restricted universe multiverse\n' > /etc/apt/sources.list && \
     printf 'APT::Install-Recommends "false";\nAPT::Install-Suggests "false";\n' > /etc/apt/apt.conf.d/no-recommends-suggests && \
     apt-get -o "Acquire::https::Verify-Peer=false" update && \
     apt-get -o "Acquire::https::Verify-Peer=false" install -y ca-certificates && \

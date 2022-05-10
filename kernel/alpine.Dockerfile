@@ -1,7 +1,7 @@
 FROM alpine:latest
 
 # 源
-RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.bfsu.edu.cn/g' /etc/apk/repositories
+RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.cqu.edu.cn/g' /etc/apk/repositories
 RUN apk update
 
 # 安装内核
