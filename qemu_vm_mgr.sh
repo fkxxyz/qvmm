@@ -1519,7 +1519,7 @@ run a virtual machine.
   qemu_args+=("-name" "${VM_NAME}-${VM_UUID}-vm-${name}")
 
   # kvm 支持
-  qemu_args+=("-machine" "pc-q35-5.1,accel=kvm")
+  qemu_args+=("-machine" "pc,accel=kvm")
 
   # 内存设置
   qemu_args+=("-m" "$memory_size")
@@ -1529,7 +1529,22 @@ run a virtual machine.
 
   # bios 设置
   if [ "$VM_UEFI" == "true" ]; then
-    qemu_args+=("-bios" "/usr/share/ovmf/x64/OVMF.fd")
+    local ovmf_path=(
+      "/usr/share/ovmf/x64/OVMF.fd"
+      "/usr/share/ovmf/OVMF.fd"
+    )
+    local ovmf valid_ovmf
+    for ovmf in "${ovmf_path[@]}"; do
+      if [ -f "$ovmf" ]; then
+        valid_ovmf="$ovmf"
+        break
+      fi
+    done
+    if [ ! "$valid_ovmf" ]; then
+      echo "no such firmware: $ovmf" >&2
+      return 1
+    fi
+    qemu_args+=("-bios" "$valid_ovmf")
   fi
 
   # 磁盘配置参数
