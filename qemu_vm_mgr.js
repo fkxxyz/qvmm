@@ -1,0 +1,262 @@
+#!/bin/node
+import fs from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import path from "node:path";
+import inquirer from "inquirer";
+
+/**
+ * 提供一个执行 Sudo 的类
+ */
+export class Sudo {
+  constructor() {
+    this.password = null;
+  }
+
+  noEmpty(value) {
+    if (value.length == 0) {
+      return "密码不能为空";
+    }
+
+    // let s = spawnSync("sudo", ["-S", "ls"], {
+    //   stdio: ["inherit", "ignore", "ignore"],
+    //   input: value + "\n",
+    //   timeout: 60,
+    // });
+    // if (s.status != 0) {
+    //   return "密码不正确";
+    // }
+    return true;
+  }
+
+  /**
+   * 询问用户输入密码
+   */
+  ask() {
+    return inquirer
+      .prompt([
+        {
+          type: "password",
+          name: "password",
+          mask: "*",
+          message: "请输入密码: ",
+          validate: this.noEmpty,
+        },
+      ])
+      .then((answer) => {
+        this.password = answer.password;
+      });
+  }
+
+  spawn(command, args) {
+    let sudoArgs = ["-S", command, ...args];
+    let child = spawn("sudo", sudoArgs, {
+      stdio: ["pipe", "inherit", "inherit"],
+    });
+    child.stdin.write(this.password + "\n");
+    return child;
+  }
+}
+
+/**
+ * 解析 pgrep -fa 输出
+ */
+export async function parsePgrepOutput(pattern) {
+  let parse = function (line) {
+    let arr = line.split(" ");
+    let pid = arr[0];
+    // 跳过 qemu 命令参数
+
+    let res = {};
+    let cmdLine = arr.slice(2).join(" ").split(/ -|^-/);
+    cmdLine.forEach((arg) => {
+      arg = arg.trim();
+      if (arg == "") {
+        return {};
+      }
+
+      let keyValues = arg.split(" ");
+      let key, value;
+      if (keyValues.length >= 2) {
+        key = keyValues[0];
+        value = keyValues.slice(1).join(" ");
+      } else if (keyValues.length == 1) {
+        key = keyValues[0];
+      } else {
+        key = arg;
+      }
+
+      res[key] = value;
+    });
+
+    res["pid"] = pid;
+    return res;
+  };
+
+  return new Promise((resolve, reject) => {
+    let p = spawn("pgrep", ["-fa", pattern]);
+    p.stdout.on("data", (data) => {
+      resolve(parse(data.toString()));
+    });
+    p.on("error", (code) => {
+      reject(`解析 qemu 参数失败 ${code}`);
+    });
+  });
+}
+
+export class QemuVM {
+  /**
+   * @param {Object} scheme - 各个操作系统的配置文件.
+   */
+  constructor(scheme) {
+    this.scheme = scheme;
+  }
+
+  /**
+   * 运行一个指定的虚拟机.
+   * @param {string} name - 盒子的名称.
+   * @param {Object} option - 运行的参数.
+   * @param {string} option.isoFile - boot from CDROM.
+   * @param {boolean} option.redirect - redirect console to ttyS0.
+   * @param {Number} option.memorySize - memory size.
+   **/
+  async runVM(name, option) {
+    let vmDir = this.ensureVmDir(name);
+
+    // this.ensureKernelSnapshot(vmDir);
+
+    await this.buildDisks(vmDir);
+
+    let args = this.buildQemuArgs(name, vmDir);
+    let p = spawnSync("qemu-system-x86_64", args, { stdio: "inherit" });
+    console.log("pid", p.pid);
+  }
+
+  /**
+   * 根据虚拟机名称确保缓存文件夹存在，返回对应的虚拟机缓存文件夹
+   * TODO(luhuaei): 添加环境变量解析
+   */
+  ensureVmDir(name) {
+    let vmDir = path.join(this.scheme.path, `vm-${name}`);
+    fs.mkdirSync(vmDir, { recursive: true });
+    return vmDir;
+  }
+
+  /**
+   * 确保内核模块的磁盘的快照存在
+   */
+  ensureKernelSnapshot(vmDir) {
+    let kernelImageName = "kernel-modules.ext4.qcow2";
+    let snapshot = path.join(vmDir, kernelImageName);
+
+    try {
+      fs.accessSync(snapshot, fs.constants.F_OK);
+      return;
+    } catch {}
+
+    console.log(`构建内核模块磁盘快照: ${snapshot}`);
+    let baseImage = path.join(this.scheme.path, kernelImageName);
+    let q = spawnSync(
+      "qemu-img",
+      ["create", "-f", "qcow2", "-b", baseImage, "-F", "qcow2", snapshot],
+      { stdio: "inherit" }
+    );
+  }
+
+  /**
+   * 构建硬盘，从 scheme 中读取 disk 的配置信息，并构建。
+   */
+  async buildDisks(vmDir) {
+    let allProcess = [];
+    this.scheme.disks.forEach((diskInfo) => {
+      let name = `disk-${diskInfo.id}.qcow2`;
+      let diskPath = path.join(vmDir, name);
+
+      try {
+        fs.accessSync(diskPath, fs.constants.F_OK);
+        return;
+      } catch {}
+
+      let p;
+      if (diskInfo.system) {
+        p = this.buildSystemDisk(name, diskPath, diskInfo);
+      } else {
+        p = this.buildDataDisk(name, diskPath, diskInfo);
+      }
+      allProcess.push(p);
+    });
+    return Promise.all(allProcess);
+  }
+
+  async buildSystemDisk(name, diskPath, diskInfo) {
+    console.log(`构建系统盘快照：${diskPath}`);
+    let baseImage = path.join(this.scheme.path, name);
+    return spawn(
+      "qemu-img",
+      ["create", "-f", "qcow2", "-b", baseImage, "-F", "qcow2", diskPath],
+      { stdio: "inherit" }
+    );
+  }
+
+  async buildDataDisk(name, diskPath, diskInfo) {
+    console.log(`构建数据盘：${diskPath}`);
+    return spawn(
+      "qemu-img",
+      ["create", "-f", "qcow2", diskPath, diskInfo.size],
+      { stdio: "inherit" }
+    );
+  }
+
+  findBIOS() {
+    let includes = ["/usr/share/ovmf/x64/OVMF.fd", "/usr/share/ovmf/OVMF.fd"];
+    for (let file of includes) {
+      try {
+        fs.accessSync(file, fs.constants.F_OK);
+        return file;
+      } catch {}
+    }
+
+    throw "找不到 ovmf 文件";
+  }
+
+  buildQemuArgs(name, vmDir) {
+    let sshPort = 3434;
+    let bios = this.findBIOS();
+    // prettier-ignore
+    let args = [
+      "-name", `${this.scheme.name}-${this.scheme.uuid}-vm-${name}`,
+      "-machine", "pc,accel=kvm",
+      "-m", `${this.scheme.memory}`,
+      "-smp", "4,sockets=4,cores=1,threads=1",
+      "-bios", bios,
+      "-device", "piix3-usb-uhci",
+      "-vnc", `unix:${vmDir}/.vnc`,
+      "-monitor", `unix:${vmDir}/.monitor,server,nowait`,
+      "-serial", `unix:${vmDir}/.serial,server,nowait`,
+      "-parallel", `unix:${vmDir}/.parallel,server,nowait`,
+      "-netdev", `user,hostfwd=tcp::${sshPort}-:22,id=eth`,
+      "-device", "virtio-net-pci,netdev=eth",
+      "-chardev", "stdio,id=s1,signal=off",
+      "-device", "isa-serial,chardev=s1",
+    ]
+
+    this.scheme.disks.forEach((diskInfo, index) => {
+      let file = `file=${vmDir}/disk-${diskInfo.id}.qcow2,format=qcow2,index=${index},media=disk,if=virtio`;
+      args.push("-drive", file);
+    });
+
+    return args;
+  }
+
+  /**
+   * 根据 scheme 中的 path 和 uuid
+   */
+  async status(name) {
+    let pattern = `${this.scheme.name}-${this.scheme.uuid}-vm-${name}`;
+    let res = await parsePgrepOutput(pattern);
+    if (res.pid) {
+      return "running";
+    } else {
+      return "stop";
+    }
+  }
+}
