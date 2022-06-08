@@ -122,13 +122,18 @@ export class QemuVM {
   async runVM(name, option) {
     let vmDir = this.ensureVmDir(name);
 
-    // this.ensureKernelSnapshot(vmDir);
-
     await this.buildDisks(vmDir);
 
+    let stdout = fs.openSync(path.join(vmDir, "stdout.log"), "a");
+    let stderr = fs.openSync(path.join(vmDir, "stderr.log"), "a");
+
     let args = this.buildQemuArgs(name, vmDir);
-    let p = spawnSync("qemu-system-x86_64", args, { stdio: "inherit" });
-    console.log("pid", p.pid);
+    let p = spawn("qemu-system-x86_64", args, {
+      stdio: ["ignore", stdout, stderr],
+      detacked: true,
+    });
+    console.log("运行成功！");
+    p.unref();
   }
 
   /**
