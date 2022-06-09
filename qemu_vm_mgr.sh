@@ -1456,36 +1456,38 @@ run a virtual machine.
           partition_mount_point_list+=("$line")
         done < <(jq -r ".disks[$i].partitions[].mount_point" <<< "$scheme_json")
 
-      # 清理所有的 nbd 设备
-      "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+      if [ "${#partition_fs_type_list[@]}" != "0" ]; then
+        # 清理所有的 nbd 设备
+        "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
 
-      # 绑定磁盘到系统 nbd 设备
-      local nbd_device
-      nbd_device="$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$disk_path")"
+        # 绑定磁盘到系统 nbd 设备
+        local nbd_device
+        nbd_device="$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$disk_path")"
 
-      # 分区
-      local fdisk_cmd
-      fdisk_cmd='o\n'  # 创建 mbr 分区表
-      for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
-        fdisk_cmd="${fdisk_cmd}n\\np\\n\\n\\n"  # 创建新分区（选择主分区、默认分区号、默认第一个扇区）
-        local size="${partition_size_list[$j]}"
-        if [ "$size" == "full" ]; then
-          fdisk_cmd="${fdisk_cmd}\\n"  # 默认大小
-        else
-          fdisk_cmd="${fdisk_cmd}+${size}\\n"  # 指定大小
-        fi
-      done
-      fdisk_cmd="${fdisk_cmd}w\\n"  # 将改动实际写入到磁盘并退出
-      # shellcheck disable=SC2059
-      printf "$fdisk_cmd" | sudo fdisk "$nbd_device" >/dev/null
+        # 分区
+        local fdisk_cmd
+        fdisk_cmd='o\n'  # 创建 mbr 分区表
+        for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
+          fdisk_cmd="${fdisk_cmd}n\\np\\n\\n\\n"  # 创建新分区（选择主分区、默认分区号、默认第一个扇区）
+          local size="${partition_size_list[$j]}"
+          if [ "$size" == "full" ]; then
+            fdisk_cmd="${fdisk_cmd}\\n"  # 默认大小
+          else
+            fdisk_cmd="${fdisk_cmd}+${size}\\n"  # 指定大小
+          fi
+        done
+        fdisk_cmd="${fdisk_cmd}w\\n"  # 将改动实际写入到磁盘并退出
+        # shellcheck disable=SC2059
+        printf "$fdisk_cmd" | sudo fdisk "$nbd_device" >/dev/null
 
-      # 格式化分区
-      for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
-        sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}"
-      done
+        # 格式化分区
+        for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
+          sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}"
+        done
 
-      # 解绑磁盘
-      "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device}"
+        # 解绑磁盘
+        "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device}"
+      fi
     fi
   done
 
