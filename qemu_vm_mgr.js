@@ -350,6 +350,28 @@ export class QemuVM {
   }
 
   /**
+   * 删除虚拟盒子
+   */
+  deleteVM(name) {
+    let vmDir = path.join(this.scheme.path, `vm-${name}`);
+    return inquirer
+      .prompt([
+        {
+          type: "confirm",
+          name: "yesorno",
+          message: `确定要删除 ${name} 盒子吗？`,
+          default: false,
+        },
+      ])
+      .then((answer) => {
+        if (answer.yesorno) {
+          fs.rmSync(vmDir, { recursive: true, force: true });
+        }
+        return;
+      });
+  }
+
+  /**
    * 根据 scheme 中的 path 和 uuid
    */
   async status(name) {
