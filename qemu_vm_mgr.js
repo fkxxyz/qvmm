@@ -3,6 +3,9 @@ import fs from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import inquirer from "inquirer";
+import https from "node:https";
+import http from "node:http";
+import lz4 from "lz4";
 
 /**
  * 提供一个执行 Sudo 的类
@@ -103,6 +106,85 @@ export async function parsePgrepOutput(pattern) {
   });
 }
 
+export class QemuResource {
+  /**
+   * diskDir qemu 磁盘存储路径，默认 ~/.local/share/lazycat/box-emulator
+   * downloadUrl system-disk 下载路径
+   */
+  constructor(
+    diskDir = "~/.local/share/lazycat/box-emulator",
+    downloadUrl = "https://dl.lazycat.cloud/sdk/vm"
+  ) {
+    this.diskDir = diskDir;
+    this.downloadUrl = downloadUrl;
+  }
+
+  async init() {
+    fs.mkdirSync(this.diskDir, { recursive: true });
+    await this.ensureSystemDisk();
+  }
+
+  /**
+   * 确保 qemu 系统盘的镜像存在，如果不存在，将会从 downloadUrl 中下载
+   */
+  async ensureSystemDisk() {
+    let systemDiskFile = path.join(this.diskDir, "disk-system.qcow2");
+    try {
+      fs.accessSync(systemDiskFile);
+      return;
+    } catch {}
+
+    await this.downloadSystemDisk();
+  }
+
+  showDownloadingProgress(received, total) {
+    var percentage = ((received * 100) / total).toFixed(2);
+    process.stdout.write("\r");
+    process.stdout.write(
+      percentage +
+        "% | " +
+        received +
+        " bytes downloaded out of " +
+        total +
+        " bytes."
+    );
+  }
+
+  downloadSystemDisk() {
+    let tmpPath = path.join(this.diskDir, "disk-system.qcow2.tmp");
+    let systemUrl = `${this.downloadUrl}/disk-system.qcow2.lz4`;
+    const options = new URL(systemUrl);
+    let request = systemUrl.startsWith("https") ? https.request : http.request;
+
+    return new Promise((resolve, reject) => {
+      const req = request(options, (res) => {
+        if (res.statusCode != 200) {
+          reject(`下载 ${systemUrl} 失败`);
+          return;
+        }
+
+        let total = parseInt(res.headers["content-length"]);
+        let recive = 0;
+        res.on("data", (chunk) => {
+          recive += chunk.length;
+          this.showDownloadingProgress(recive, total);
+        });
+
+        let decoder = lz4.createDecoderStream();
+        let outputFile = fs.createWriteStream(tmpPath, { flags: "w+" });
+        res.pipe(decoder).pipe(outputFile);
+        outputFile.on("error", reject);
+        outputFile.on("finish", () => {
+          fs.renameSync(tmpPath, path.join(this.diskDir, "disk-system.qcow2"));
+          resolve();
+        });
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  }
+}
+
 export class QemuVM {
   /**
    * @param {Object} scheme - 各个操作系统的配置文件.
@@ -121,6 +203,8 @@ export class QemuVM {
    **/
   async runVM(name, option) {
     let vmDir = this.ensureVmDir(name);
+
+    this.ensureVolumeDir(vmDir);
 
     await this.buildDisks(vmDir);
 
@@ -144,6 +228,14 @@ export class QemuVM {
     let vmDir = path.join(this.scheme.path, `vm-${name}`);
     fs.mkdirSync(vmDir, { recursive: true });
     return vmDir;
+  }
+
+  ensureVolumeDir(vmDir) {
+    for (let key in this.scheme.volume) {
+      let volumePath = this.scheme.volume[key];
+      let bindPath = `${vmDir}/volume-${key}`;
+      fs.mkdirSync(bindPath, { recursive: true });
+    }
   }
 
   /**
@@ -171,31 +263,27 @@ export class QemuVM {
    * 构建硬盘，从 scheme 中读取 disk 的配置信息，并构建。
    */
   async buildDisks(vmDir) {
-    let allProcess = [];
-    this.scheme.disks.forEach((diskInfo) => {
+    for (const diskInfo of this.scheme.disks) {
       let name = `disk-${diskInfo.id}.qcow2`;
       let diskPath = path.join(vmDir, name);
 
       try {
         fs.accessSync(diskPath, fs.constants.F_OK);
-        return;
+        continue;
       } catch {}
 
-      let p;
       if (diskInfo.system) {
-        p = this.buildSystemDisk(name, diskPath, diskInfo);
+        await this.buildSystemDisk(name, diskPath, diskInfo);
       } else {
-        p = this.buildDataDisk(name, diskPath, diskInfo);
+        await this.buildDataDisk(name, diskPath, diskInfo);
       }
-      allProcess.push(p);
-    });
-    return Promise.all(allProcess);
+    }
   }
 
   async buildSystemDisk(name, diskPath, diskInfo) {
     console.log(`构建系统盘快照：${diskPath}`);
     let baseImage = path.join(this.scheme.path, name);
-    return spawn(
+    return spawnSync(
       "qemu-img",
       ["create", "-f", "qcow2", "-b", baseImage, "-F", "qcow2", diskPath],
       { stdio: "inherit" }
@@ -204,7 +292,7 @@ export class QemuVM {
 
   async buildDataDisk(name, diskPath, diskInfo) {
     console.log(`构建数据盘：${diskPath}`);
-    return spawn(
+    return spawnSync(
       "qemu-img",
       ["create", "-f", "qcow2", diskPath, diskInfo.size],
       { stdio: "inherit" }
@@ -247,6 +335,15 @@ export class QemuVM {
     this.scheme.disks.forEach((diskInfo, index) => {
       let file = `file=${vmDir}/disk-${diskInfo.id}.qcow2,format=qcow2,index=${index},media=disk,if=virtio`;
       args.push("-drive", file);
+    });
+
+    Object.keys(this.scheme.volume).forEach((key) => {
+      let volumePath = this.scheme.volume[key];
+      let bindPath = `${vmDir}/volume-${key}`;
+      args.push(
+        "-virtfs",
+        `local,path=${bindPath},mount_tag=id_2245023265ae4cf87d02c8b6,security_model=mapped-xattr,id=id_2245023265ae4cf87d02c8b6`
+      );
     });
 
     return args;
