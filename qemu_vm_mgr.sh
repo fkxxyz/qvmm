@@ -320,7 +320,7 @@ cmd_build(){
     done
     for ((i = 0; i < ${#VM_VOLUME_SOURCE[@]}; i++)); do
       # 对 volume 挂载
-      fstab_str="${fstab_str}host${i} ${VM_VOLUME_TARGET[i]} 9p trans=virtio,msize=10485760,access=0 0 0
+      fstab_str="${fstab_str}host${i} ${VM_VOLUME_TARGET[$i]} 9p trans=virtio,msize=10485760,access=0 0 0
 "
     done
   fi
@@ -1550,7 +1550,7 @@ run a virtual machine.
   fi
 
   # 磁盘配置参数
-  local i=0
+  local index=0
   if [ "$VM_CUSTOM_BOOT" != "true" ]; then
     qemu_args+=(
       "-drive" "file=$vm_dir/kernel-modules.ext4.qcow2,format=qcow2,index=0,media=disk"
@@ -1558,12 +1558,14 @@ run a virtual machine.
     kernel_args+=(
       "lib_modules=/dev/sda"
     )
-    i=1
+    index=1
   fi
-  for ((; i < ${#disk_id_list[@]}; i++)); do
+  local i
+  for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     qemu_args+=(
-      "-drive" "file=$vm_dir/disk-${disk_id_list[$i]}.qcow2,format=qcow2,index=$i,media=disk,if=virtio"
+      "-drive" "file=$vm_dir/disk-${disk_id_list[$i]}.qcow2,format=qcow2,index=${index},media=disk,if=virtio"
     )
+    index=$((index+1))
   done
 
   # USB 支持
