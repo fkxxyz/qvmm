@@ -190,6 +190,7 @@ cmd_build(){
   "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
 
   # 创建所有系统临时虚拟磁盘
+  local i j k
   local tmp_disk_dir
   tmp_disk_dir="$(mktemp -d /tmp/qemu_vm_disks_XXXXXXXX)"
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
@@ -318,9 +319,11 @@ cmd_build(){
         fi
       done
     done
+    local id
     for ((i = 0; i < ${#VM_VOLUME_SOURCE[@]}; i++)); do
+      id="id_$(printf '%s' "${VM_VOLUME_SOURCE[$i]}" | md5sum | cut -c-24)"
       # 对 volume 挂载
-      fstab_str="${fstab_str}host${i} ${VM_VOLUME_TARGET[$i]} 9p trans=virtio,msize=10485760,access=0 0 0
+      fstab_str="${fstab_str}${id} ${VM_VOLUME_TARGET[$i]} 9p trans=virtio,msize=10485760,access=0 0 0
 "
     done
   fi
@@ -1594,15 +1597,17 @@ run a virtual machine.
   )
 
   # 主机目录的挂载
+  local id
   for ((i = 0; i < ${#VM_VOLUME_SOURCE[@]}; i++)); do
-    if [ "${VM_VOLUME_SOURCE[i]:0:1}" == "/" ]; then
+    id="id_$(printf '%s' "${VM_VOLUME_SOURCE[$i]}" | md5sum | cut -c-24)"
+    if [ "${VM_VOLUME_SOURCE[$i]:0:1}" == "/" ]; then
       qemu_args+=(
-        "-virtfs" "local,path=${VM_VOLUME_SOURCE[i]},mount_tag=host${i},security_model=none,id=host${i}"
+        "-virtfs" "local,path=${VM_VOLUME_SOURCE[$i]},mount_tag=${id},security_model=none,id=${id}"
       )
     else
-      mkdir -p "$vm_dir/volume-${VM_VOLUME_SOURCE[i]}"
+      mkdir -p "$vm_dir/volume-${VM_VOLUME_SOURCE[$i]}"
       qemu_args+=(
-        "-virtfs" "local,path=$vm_dir/volume-${VM_VOLUME_SOURCE[i]},mount_tag=host${i},security_model=mapped-xattr,id=host${i}"
+        "-virtfs" "local,path=$vm_dir/volume-${VM_VOLUME_SOURCE[$i]},mount_tag=${id},security_model=mapped-xattr,id=${id}"
       )
     fi
   done
