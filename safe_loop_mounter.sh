@@ -1,7 +1,10 @@
 #!/bin/bash
 set -e
 
+SHELLDIR="$(dirname "$(readlink -f "$0")")"
+
 CONNECTED_LOOP_DIR="${CONNECTED_LOOP_DIR:-/tmp/connected_loop_devices}"
+
 
 cmd_umount(){
   # 卸载此设备对应的所有的挂载点
@@ -12,7 +15,7 @@ cmd_umount(){
   
   local device
   while IFS='' read -r device; do
-    sudo umount "$device"
+    "$SHELLDIR/sudo.sh" docker_sudo umount "$device"
   done < <(
     mount | grep "^$loop_device" | cut -d' ' -f1 | tac
     mount | grep "^/dev/mapper/${loop_device##*/}" | cut -d' ' -f1 | tac
@@ -39,8 +42,8 @@ cmd_disconnect() {
   cmd_umount "$loop_device"
   
   # 断开此设备
-  sudo kpartx -d "$loop_device"
-  sudo losetup -d "$loop_device"
+  "$SHELLDIR/sudo.sh" docker_sudo kpartx -d "$loop_device"
+  "$SHELLDIR/sudo.sh" docker_sudo losetup -d "$loop_device"
   rm -f "$CONNECTED_LOOP_DIR/${loop_device:5}"
 }
 
@@ -55,7 +58,7 @@ cmd_connect() {
   
   # 加载 nbd 模块
   if [ ! -d "/sys/class/block/loop0" ]; then
-    sudo modprobe loop
+    "$SHELLDIR/sudo.sh" docker_sudo modprobe loop
   fi
   
   # 判断该文件是否已被连接
@@ -91,8 +94,8 @@ cmd_connect() {
   done
   
   # 挂载该设备
-  sudo losetup "$loop_device" "$disk_real_file"
-  sudo kpartx -av "$loop_device" > /dev/null
+  "$SHELLDIR/sudo.sh" docker_sudo losetup "$loop_device" "$disk_real_file"
+  "$SHELLDIR/sudo.sh" docker_systemd_run_sudo kpartx -av "$loop_device" > /dev/null
   
   # 记录该设备已挂载
   printf '%s' "$disk_real_file" > "$CONNECTED_LOOP_DIR/${loop_device:5}"

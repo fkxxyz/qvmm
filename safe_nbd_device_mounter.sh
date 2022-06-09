@@ -1,7 +1,10 @@
 #!/bin/bash
 set -e
 
+SHELLDIR="$(dirname "$(readlink -f "$0")")"
+
 CONNECTED_NBD_DIR="${CONNECTED_NBD_DIR:-/tmp/connected_nbd_devices}"
+
 
 cmd_umount(){
   # 卸载此设备对应的所有的挂载点
@@ -12,7 +15,7 @@ cmd_umount(){
   
   local device
   while IFS='' read -r device; do
-    sudo umount "$device"
+    "$SHELLDIR/sudo.sh" docker_systemd_run_sudo umount "$device"
   done < <(mount | grep "^$nbd_device" | cut -d' ' -f1 | tac)
 }
 
@@ -36,7 +39,7 @@ cmd_disconnect() {
   cmd_umount "$nbd_device"
   
   # 断开此设备
-  sudo qemu-nbd --disconnect "$nbd_device"
+  "$SHELLDIR/sudo.sh" docker_sudo qemu-nbd --disconnect "$nbd_device"
   rm -f "$CONNECTED_NBD_DIR/${nbd_device:5}"
 }
 
@@ -51,7 +54,7 @@ cmd_connect() {
   
   # 加载 nbd 模块
   if [ ! -e "/sys/class/block/nbd0" ]; then
-    sudo modprobe nbd
+    "$SHELLDIR/sudo.sh" docker_sudo modprobe nbd
   fi
   
   # 判断该文件是否已被连接
@@ -87,7 +90,7 @@ cmd_connect() {
   done
   
   # 挂载该设备
-  sudo qemu-nbd --connect="$nbd_device" --cache=writethrough "$disk_real_file"
+  "$SHELLDIR/sudo.sh" docker_systemd_run_sudo qemu-nbd --connect="$nbd_device" --cache=writethrough "$disk_real_file"
   
   # 记录该设备已挂载
   printf '%s' "$disk_real_file" > "$CONNECTED_NBD_DIR/${nbd_device:5}"

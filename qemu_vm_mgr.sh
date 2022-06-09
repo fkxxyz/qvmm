@@ -13,8 +13,6 @@ if [ "$UID" == "0" ]; then
 fi
 
 
-qvm_tools_tag="qvm-tools:latest"
-
 cmd_kernel() {
   # 列出所有支持的内核
   # shellcheck disable=SC2012
@@ -46,12 +44,12 @@ cmd_kernel_make() {
     "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
     local nbd_device
     nbd_device="$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$tmp_module_disk")"
-    sudo mkfs.ext4 -F -O ^has_journal "$nbd_device" >/dev/null
+    "$SHELLDIR/sudo.sh" docker_sudo mkfs.ext4 -F -O ^has_journal "$nbd_device" >/dev/null
 
     # 复制模块到磁盘镜像
     local tmp_modules_mnt
     tmp_modules_mnt="$(mktemp -d /tmp/qemu_vm_tmp_mnt_XXXXXXX)"
-    sudo bash -c "
+    "$SHELLDIR/sudo.sh" docker_systemd_run_sudo bash -c "
       mount -t ext4 '$nbd_device' '$tmp_modules_mnt'
       cp -r '$tmp_modules/modules/'* '$tmp_modules_mnt'
       umount '$tmp_modules_mnt'
@@ -157,8 +155,6 @@ cmd_build(){
     return 1
   fi
 
-  cmd_build_tools
-
   mkdir -p "$VM_PATH"
 
   # 删除所有虚拟机的内核模块磁盘的快照
@@ -261,11 +257,11 @@ cmd_build(){
     done
     fdisk_cmd="${fdisk_cmd}w\\n"  # 将改动实际写入到磁盘并退出
     # shellcheck disable=SC2059
-    printf "$fdisk_cmd" | sudo fdisk "${nbd_device_list[$i]}" >/dev/null
+    printf "$fdisk_cmd" | "$SHELLDIR/sudo.sh" docker_sudo_i fdisk "${nbd_device_list[$i]}" >/dev/null
 
     # 格式化分区
     for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
-      sudo "$0" mkfs "${nbd_device_list[$i]}p$((j+1))" "${partition_fs_type_list[$j]}"
+      "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device_list[$i]}p$((j+1))" "${partition_fs_type_list[$j]}"
     done
 
     # 记录挂载分区
@@ -280,8 +276,8 @@ cmd_build(){
   local mount_point
   while read -r mount_point; do
     [ "$mount_point" ] || continue
-    sudo mkdir -p "$mount_point"
-    sudo mount "${mount_points_map[$mount_point]}" "$mount_point"
+    "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "$mount_point"
+    "$SHELLDIR/sudo.sh" docker_systemd_run_sudo mount "${mount_points_map[$mount_point]}" "$mount_point"
   done < <(echo "$mount_point_keys" | sort -u)
 
   if [ "$VM_CUSTOM_FSTAB" != "true" ]; then
@@ -331,7 +327,7 @@ cmd_build(){
   # 安装 rootfs
   eval installer_str=\"$VM_INSTALLER\"
   echo "install rootfs: $installer_str"
-  sudo bash -c "$installer_str"
+  "$SHELLDIR/sudo.sh" docker_sudo bash -c "$installer_str"
 
   # 检查 init 程序
   if [ ! -x "${ROOTFS}/sbin/init" ] && [ ! -h "${ROOTFS}/sbin/init" ]; then
@@ -342,14 +338,14 @@ cmd_build(){
 
   if [ "$VM_CUSTOM_FSTAB" != "true" ]; then
     # 写入 fstab
-    sudo install -Dm644 /dev/stdin "${ROOTFS}/etc/fstab" <<< "$fstab_str"
+    "$SHELLDIR/sudo.sh" docker_sudo install -Dm644 /dev/stdin "${ROOTFS}/etc/fstab" <<< "$fstab_str"
   fi
 
   # 写入 ssh authorized_keys
   if [ ! -f "$VM_PATH/id_rsa" ]; then
     ssh-keygen -t rsa -f "$VM_PATH/id_rsa" -N ''
   fi
-  sudo install -Dm644 "$VM_PATH/id_rsa.pub" "${ROOTFS}/root/.ssh/authorized_keys"
+  "$SHELLDIR/sudo.sh" docker_sudo install -Dm644 "$VM_PATH/id_rsa.pub" "${ROOTFS}/root/.ssh/authorized_keys"
 
   # 清理非系统磁盘对应的挂载点
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
@@ -365,8 +361,8 @@ cmd_build(){
 
     # 重置挂载点为空目录
     for ((j = 0; j < ${#partition_mount_point_list[@]}; j++)); do
-      sudo rm -rf "${ROOTFS}${partition_mount_point_list[$j]}"
-      sudo mkdir -p "${ROOTFS}${partition_mount_point_list[$j]}"
+      "$SHELLDIR/sudo.sh" docker_sudo rm -rf "${ROOTFS}${partition_mount_point_list[$j]}"
+      "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "${ROOTFS}${partition_mount_point_list[$j]}"
     done
   done
 
@@ -393,13 +389,8 @@ cmd_build(){
   rm -rf "$tmp_disk_dir"
 }
 
-cmd_build_tools() {
-  # 构建工具镜像
-  docker build -t "$qvm_tools_tag" "$SHELLDIR/tools"
-}
-
 cmd_sudo_ip() {
-  docker run -it --rm --net=host --cap-add=NET_ADMIN -v /dev/net/tun:/dev/net/tun "$qvm_tools_tag" ip "$@"
+  docker run -it --rm --init --name root --net=host --privileged --cap-add=all -v /:/opt busybox:latest chroot /opt ip "$@"
 }
 
 cmd_list() {
@@ -1485,7 +1476,7 @@ run a virtual machine.
 
         # 格式化分区
         for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
-          sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}"
+          "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}"
         done
 
         # 解绑磁盘
