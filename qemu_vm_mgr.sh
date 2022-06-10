@@ -338,8 +338,13 @@ cmd_build(){
   fi
 
   if [ "$VM_CUSTOM_FSTAB" != "true" ]; then
+    # 创建 volume 所需挂载点
+    for ((i = 0; i < ${#VM_VOLUME_TARGET[@]}; i++)); do
+      "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "${ROOTFS}${VM_VOLUME_TARGET[$i]}"
+    done
+
     # 写入 fstab
-    "$SHELLDIR/sudo.sh" docker_sudo install -Dm644 /dev/stdin "${ROOTFS}/etc/fstab" <<< "$fstab_str"
+    "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}/etc/fstab" <<< "$fstab_str"
   fi
 
   # 写入 ssh authorized_keys
