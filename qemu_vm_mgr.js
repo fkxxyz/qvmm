@@ -6,59 +6,7 @@ import inquirer from "inquirer";
 import https from "node:https";
 import http from "node:http";
 import lz4 from "lz4";
-
-/**
- * 提供一个执行 Sudo 的类
- */
-export class Sudo {
-  constructor() {
-    this.password = null;
-  }
-
-  noEmpty(value) {
-    if (value.length == 0) {
-      return "密码不能为空";
-    }
-
-    // let s = spawnSync("sudo", ["-S", "ls"], {
-    //   stdio: ["inherit", "ignore", "ignore"],
-    //   input: value + "\n",
-    //   timeout: 60,
-    // });
-    // if (s.status != 0) {
-    //   return "密码不正确";
-    // }
-    return true;
-  }
-
-  /**
-   * 询问用户输入密码
-   */
-  ask() {
-    return inquirer
-      .prompt([
-        {
-          type: "password",
-          name: "password",
-          mask: "*",
-          message: "请输入密码: ",
-          validate: this.noEmpty,
-        },
-      ])
-      .then((answer) => {
-        this.password = answer.password;
-      });
-  }
-
-  spawn(command, args) {
-    let sudoArgs = ["-S", command, ...args];
-    let child = spawn("sudo", sudoArgs, {
-      stdio: ["pipe", "inherit", "inherit"],
-    });
-    child.stdin.write(this.password + "\n");
-    return child;
-  }
-}
+import process from "node:process";
 
 /**
  * 解析 pgrep -fa 输出
@@ -232,31 +180,9 @@ export class QemuVM {
 
   ensureVolumeDir(vmDir) {
     for (let key in this.scheme.volume) {
-      let volumePath = this.scheme.volume[key];
       let bindPath = `${vmDir}/volume-${key}`;
       fs.mkdirSync(bindPath, { recursive: true });
     }
-  }
-
-  /**
-   * 确保内核模块的磁盘的快照存在
-   */
-  ensureKernelSnapshot(vmDir) {
-    let kernelImageName = "kernel-modules.ext4.qcow2";
-    let snapshot = path.join(vmDir, kernelImageName);
-
-    try {
-      fs.accessSync(snapshot, fs.constants.F_OK);
-      return;
-    } catch {}
-
-    console.log(`构建内核模块磁盘快照: ${snapshot}`);
-    let baseImage = path.join(this.scheme.path, kernelImageName);
-    let q = spawnSync(
-      "qemu-img",
-      ["create", "-f", "qcow2", "-b", baseImage, "-F", "qcow2", snapshot],
-      { stdio: "inherit" }
-    );
   }
 
   /**
@@ -349,11 +275,42 @@ export class QemuVM {
     return args;
   }
 
+  async stopVM(name) {
+    let pattern = `${this.scheme.name}-${this.scheme.uuid}-vm-${name}`;
+    let cmdLine = await parsePgrepOutput(pattern);
+    if (cmdLine.pid) {
+      process.kill(cmdLine.pid);
+    }
+    console.log(`${name} 盒子已停止`);
+  }
+
   /**
    * 删除虚拟盒子
    */
-  deleteVM(name) {
+  async deleteVM(name) {
     let vmDir = path.join(this.scheme.path, `vm-${name}`);
+    let pattern = `${this.scheme.name}-${this.scheme.uuid}-vm-${name}`;
+    let cmdLine = await parsePgrepOutput(pattern);
+
+    if (cmdLine.pid) {
+      await inquirer
+        .prompt([
+          {
+            type: "confirm",
+            name: "yesorno",
+            message: `${name} 正在运行中，是否停止？`,
+            default: false,
+          },
+        ])
+        .then(async (answer) => {
+          if (!answer.yesorno) {
+            return;
+          }
+          process.kill(cmdLine.pid);
+          console.log(`${name} 盒子已停止`);
+        });
+    }
+
     return inquirer
       .prompt([
         {
@@ -363,24 +320,41 @@ export class QemuVM {
           default: false,
         },
       ])
-      .then((answer) => {
-        if (answer.yesorno) {
-          fs.rmSync(vmDir, { recursive: true, force: true });
+      .then(async (answer) => {
+        if (!answer.yesorno) {
+          return;
         }
-        return;
+        fs.rmSync(vmDir, { recursive: true, force: true });
       });
   }
 
   /**
-   * 根据 scheme 中的 path 和 uuid
+   * 根据 scheme 中的 path 和 uuid 和 name 获取盒子的信息
    */
-  async status(name) {
+  async infoVM(name) {
     let pattern = `${this.scheme.name}-${this.scheme.uuid}-vm-${name}`;
-    let res = await parsePgrepOutput(pattern);
-    if (res.pid) {
-      return "running";
+    let cmdLine = await parsePgrepOutput(pattern);
+
+    let res = { NAME: name };
+    if (cmdLine.pid) {
+      res["PID"] = cmdLine.pid;
+      res["STATUS"] = "running";
     } else {
-      return "stop";
+      res["STATUS"] = "stop";
     }
+
+    res["KERNEL"] = this.scheme.kernel;
+    res["BOXID"] = "not found";
+
+    if (this.scheme.volume["config"]) {
+      let vmDir = path.join(this.scheme.path, `vm-${name}`);
+      let volumeDir = path.join(vmDir, `volume-config`);
+      let boxid = fs.readFileSync(path.join(volumeDir, "box.id"), {
+        encoding: "utf8",
+      });
+      res["BOXID"] = boxid;
+    }
+
+    return res;
   }
 }
