@@ -131,10 +131,11 @@ cmd_build(){
   declare -A VM_VOLUME_MAP
   eval "$(jq -r '.volume | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$scheme_json")"
   local VM_VOLUME_SOURCE VM_VOLUME_TARGET
-  IFS=$'\n' VM_VOLUME_SOURCE=($(sort <<< "${!VM_VOLUME_MAP[@]}")); unset IFS
+  VM_VOLUME_SOURCE=()
   VM_VOLUME_TARGET=()
   local source
-  for source in "${VM_VOLUME_SOURCE[@]}"; do
+  for source in "${!VM_VOLUME_MAP[@]}"; do
+    VM_VOLUME_SOURCE+=("$source")
     VM_VOLUME_TARGET+=("${VM_VOLUME_MAP["$source"]}")
   done
 
@@ -1365,10 +1366,11 @@ run a virtual machine.
   declare -A VM_VOLUME_MAP
   eval "$(jq -r '.volume | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$scheme_json")"
   local VM_VOLUME_SOURCE VM_VOLUME_TARGET
-  IFS=$'\n' VM_VOLUME_SOURCE=($(sort <<< "${!VM_VOLUME_MAP[@]}")); unset IFS
+  VM_VOLUME_SOURCE=()
   VM_VOLUME_TARGET=()
   local source
-  for source in "${VM_VOLUME_SOURCE[@]}"; do
+  for source in "${!VM_VOLUME_MAP[@]}"; do
+    VM_VOLUME_SOURCE+=("$source")
     VM_VOLUME_TARGET+=("${VM_VOLUME_MAP["$source"]}")
   done
 
@@ -1827,6 +1829,48 @@ cmd_stopall() {
   done
 }
 
+cmd_check() {
+  type ssh > /dev/null
+  systemd-run --version
+  docker --version
+  docker ps > /dev/null
+  docker run --rm busybox:latest true
+  touch /dev/kvm
+  jq --version
+  qemu-img --version
+  qemu-nbd --version
+  qemu-system-x86_64 --version
+  type mkfs.ext4 > /dev/null
+  type mkfs.vfat > /dev/null
+  mkfs.vfat --help 2>/dev/null
+  cpio --version
+  fakeroot --version
+  gzip --version
+  type socat > /dev/null
+  type gvncviewer > /dev/null
+  type ip > /dev/null
+  grub-install --version
+  losetup --version
+  type kpartx > /dev/null
+  kpartx | head -1 || true
+  local ovmf_path=(
+    "/usr/share/ovmf/x64/OVMF.fd"
+    "/usr/share/ovmf/OVMF.fd"
+  )
+  local ovmf valid_ovmf
+  for ovmf in "${ovmf_path[@]}"; do
+    if [ -f "$ovmf" ]; then
+      valid_ovmf="$ovmf"
+      break
+    fi
+  done
+  if [ ! "$valid_ovmf" ]; then
+    echo "no such firmware: $ovmf" >&2
+    return 1
+  fi
+  echo "ok"
+}
+
 
 cmd_help(){
   printf 'Usage: %s COMMAND
@@ -1836,6 +1880,7 @@ Require the SCHEME variable, which is the path of the scheme file
 Commands:
   scheme                print the scheme format help
   kernel                list supported kernels
+  check                 check dependent commands
 
   build                 build system virtual disk image
 
