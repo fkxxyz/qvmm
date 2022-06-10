@@ -5,7 +5,7 @@ RUN printf 'Server = https://mirrors.cqu.edu.cn/archlinux/$repo/os/$arch\n' >/et
 RUN pacman -Sy
 
 # 安装内核
-RUN pacman -Sy --noconfirm linux
+RUN pacman -Sy --noconfirm linux kmod
 
 # 复制内核
 RUN cp /boot/vmlinuz-linux /boot/vmlinuz

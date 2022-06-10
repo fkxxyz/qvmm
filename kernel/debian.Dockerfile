@@ -12,7 +12,7 @@ RUN printf 'deb http://mirrors.cqu.edu.cn/debian sid main contrib non-free\n' > 
 RUN apt-get update
 
 # 安装内核
-RUN apt-get install -y linux-image-amd64
+RUN apt-get install -y linux-image-amd64 kmod
 
 # 复制内核
 RUN cp /vmlinuz /boot/vmlinuz

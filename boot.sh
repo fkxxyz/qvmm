@@ -41,7 +41,7 @@ cmd_build() {
   "$SHELLDIR/busybox_rootfs.sh" install_rootfs "$tmp_rootfs"
   "$SHELLDIR/busybox_rootfs.sh" install_busybox "$tmp_rootfs/usr/bin"
   "$SHELLDIR/busybox_rootfs.sh" install_zstd "$tmp_rootfs"
-  "$SHELLDIR/initramfs.sh" install_modules "$modules" "$tmp_rootfs" "${boot_modules[@]}"
+  "$SHELLDIR/kernel_fetcher.sh" get_modules "$kernel_id" "$tmp_rootfs" "${boot_modules[@]}"
   find "$tmp_rootfs/lib/modules" -type f -name '*.zst' -exec zstd -d --rm {} \;
   install -Dm755 /dev/stdin "$tmp_rootfs/init" <<< "$boot_init"
   "$SHELLDIR/initramfs.sh" make "$tmp_rootfs" "$dest_initramfs"

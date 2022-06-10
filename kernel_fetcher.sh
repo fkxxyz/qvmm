@@ -58,6 +58,68 @@ cmd_fetch() {
   docker container rm "$container"
 }
 
+cmd_get_modules(){
+  # 安装内核模块到 rootfs
+  # $1 id
+  # $2 目标 rootfs
+  # $* 模块名（会安装所有的 "/<module name>.ko"）
+  local id="$1"
+  local rootfs="$2"
+  [ "$id" ] || return 1
+  [ "$rootfs" ] || return 1
+  shift 2
+  local modules=("$@")
+
+  # 创建镜像
+  cmd_image "$id"
+
+  # 创建容器
+  local kernel_image_tag="qemu-kernel/$id:latest"
+  local container
+  container="qemu_vm_tmp_container_$(date '+%F-%H-%M-%S-%N')"
+  docker container run --name "$container" "$kernel_image_tag" bash -c '
+    add_module() {
+      local module="$1"
+      local field value IFS dep
+      while IFS=":= " read -r -d "" field value; do
+        case "$field" in
+            filename)
+                if [[ "$value" = /* ]]; then
+                    modpaths["$module"]="$value"
+                fi
+                ;;
+            depends)
+                IFS="," read -r -a deps <<< "$value"
+                for dep in "${deps[@]}"; do
+                  add_module "$dep"
+                done
+                ;;
+            softdep)
+                read -ra softdeps <<<"$value"
+                for module in "${softdeps[@]}"; do
+                    [[ $module == *: ]] && continue
+                    add_module "$module"
+                done
+                ;;
+        esac
+      done < <(modinfo -k "$kernel_version" -0 "$module" 2>/dev/null)
+    }
+
+    declare -A modpaths
+    kernel_version="$(ls -1 "/lib/modules" | head -1)"
+    for m in "$@"; do
+      add_module "$m"
+    done
+
+    for mod in "${!modpaths[@]}"; do
+      install -Dm644 "${modpaths[$mod]}" "/boot/modules${modpaths[$mod]:12}"
+    done
+  ' '' "$@"
+  mkdir -p "$rootfs/lib"
+  docker container cp "$container:/boot/modules" "$rootfs/lib"
+  docker container rm "$container"
+}
+
 cmd_help(){
   printf 'Usage: %s COMMAND
 linux kernel downloader.
@@ -66,6 +128,7 @@ Commands:
   list                  list supported kernels'"'"' id
 
   fetch <kernel_id> <dest_kernel_path> <dest_module_path> <docker_build_args>...
+  get_modules <kernel_id> <dest_rootfs> <modules>...
 
   help
 ' "$0"

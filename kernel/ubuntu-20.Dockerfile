@@ -11,7 +11,7 @@ RUN printf 'deb http://mirrors.cqu.edu.cn/ubuntu focal main restricted universe 
 RUN apt-get update
 
 # 安装内核
-RUN apt-get install -y linux-modules-5.14.0-1013-oem
+RUN apt-get install -y linux-modules-5.14.0-1013-oem kmod
 
 # 复制内核
 RUN mv /boot/vmlinuz /boot/vmlinuz-s && \
