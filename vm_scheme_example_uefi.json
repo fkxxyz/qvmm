@@ -1,0 +1,50 @@
+{
+  "name": "busybox-uefi",
+  "uuid": "69847c93-a015-4723-8c41-615d001edb23",
+  "memory": 1024,
+  "kernel": "alpine",
+  "uefi": true,
+  "path": "$HOME/.cache/qemu-vm-busybox-uefi",
+  "installer": "\"$SHELLDIR/busybox_rootfs.sh\" build \"${ROOTFS}\"",
+  "volume": {
+    "$HOME/.cache/qemu-vm-busybox": "/vm",
+    "log": "/var/log"
+  },
+  "disks": [
+    {
+      "id": "system",
+      "size": "2G",
+      "system": true,
+      "partitions": [
+        {
+          "fs_type": "vfat",
+          "size": "100M",
+          "mount_point": "/boot/ESP"
+        },
+        {
+          "fs_type": "ext4",
+          "size": "full",
+          "mount_point": "/"
+        }
+      ]
+    },
+    {
+      "id": "data",
+      "size": "16G",
+      "system": false,
+      "partitions": [
+        {
+          "fs_type": "ext4",
+          "size": "8G",
+          "mount_point": "/home"
+        },
+        {
+          "fs_type": "ext4",
+          "size": "full",
+          "mount_point": "/var/lib/docker"
+        }
+      ]
+    }
+  ]
+}
+

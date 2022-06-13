@@ -120,6 +120,8 @@ cmd_build(){
   eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
   local VM_UUID
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+  local VM_UEFI
+  VM_UEFI="$(jq -r '.uefi' <<< "$scheme_json")"
   local VM_CUSTOM_BOOT
   VM_CUSTOM_BOOT="$(jq -r '.custom_boot' <<< "$scheme_json")"
   local VM_CUSTOM_FSTAB
@@ -215,6 +217,7 @@ cmd_build(){
   local BOOT_DEVICE="${nbd_device_list[0]}"
 
   # 对所有磁盘进行分区，并格式化，读取挂载点
+  local esp_mnt
   declare -A mount_points_map
   local mount_point_keys=''
   local partition_fs_type_list partition_size_list partition_mount_point_list
@@ -241,6 +244,12 @@ cmd_build(){
 
       local partition_mount_point_list=()
       while IFS='' read -r line; do
+        if [ "$line" == "/boot" ]; then
+          if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" == "true" ]; then
+            echo "/boot is not allowed to mount" >&2
+            return 1
+          fi
+        fi
         partition_mount_point_list+=("$line")
       done < <(jq -r ".disks[$i].partitions[].mount_point" <<< "$scheme_json")
 
@@ -271,6 +280,20 @@ cmd_build(){
 "
       mount_points_map["${ROOTFS}${partition_mount_point_list[$j]}"]="${nbd_device_list[$i]}p$((j+1))"
     done
+
+    # 获取 esp 分区（仅 uefi）
+    if [ "$VM_UEFI" == "true" ]; then
+      if [ "$i" == "0" ]; then
+        if [ ! "$esp_mnt" ]; then
+          for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
+            if [ "${partition_fs_type_list[$j]}" == "vfat" ]; then
+              esp_mnt="${partition_mount_point_list[$j]}"
+              break
+            fi
+          done
+        fi
+      fi
+    fi
   done
 
   # 排序挂载分区
@@ -284,7 +307,7 @@ cmd_build(){
   if [ "$VM_CUSTOM_FSTAB" != "true" ]; then
     # 生成 fstab 配置
     local fstab_str
-    if [ "$VM_CUSTOM_BOOT" != "true" ]; then
+    if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
       fstab_str='/dev/sda /lib/modules ext4 rw,relatime 0 2
 '
     else
@@ -335,6 +358,34 @@ cmd_build(){
     echo "Warnning: no init file in rootfs. please check installer script." >&2
     # "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
     # return 1
+  fi
+
+  if [ "$VM_CUSTOM_BOOT" != "true" ]; then
+    # 安装内核、内核模块
+    "$SHELLDIR/sudo.sh" docker_sudo rm -rf "${ROOTFS}/lib/modules"
+    "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/boot.sh" build "$VM_KERNEL_ID" qemu "${ROOTFS}/boot/vmlinuz" "${ROOTFS}/boot/initramfs.img" "${ROOTFS}/lib/modules" "$@"
+
+    # 安装 grub 引导
+    "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/grub.sh" install_uefi "${ROOTFS}${esp_mnt}" "${ROOTFS}${esp_mnt}"
+
+    # 获取根分区的 uuid
+    local rootfs_s="${ROOTFS//\//\\\/}"
+    local rootfs_device
+    rootfs_device="$(mount | sed -nE "/.* on $rootfs_s /{s/(.*) on $rootfs_s .*/\\1/g;p}")"
+    if [ ! "$rootfs_device" ]; then
+      echo "not a mount point: $ROOTFS" >&2
+      return 1
+    fi
+    local rootfs_uuid
+    rootfs_uuid="$(lsblk "${rootfs_device}" -n -o UUID)"
+
+    # 生成 grub 配置
+    "$SHELLDIR/grub.sh" gen_config \
+      "search --no-floppy --fs-uuid --set=root ${rootfs_uuid}" \
+      "/boot/vmlinuz" "/boot/initramfs.img" \
+      "$VM_NAME" \
+      "root=UUID=$rootfs_uuid" | \
+      "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}${esp_mnt}/grub/grub.cfg"
   fi
 
   if [ "$VM_CUSTOM_FSTAB" != "true" ]; then
@@ -1552,7 +1603,7 @@ run a virtual machine.
 
   # 磁盘配置参数
   local index=0
-  if [ "$VM_CUSTOM_BOOT" != "true" ]; then
+  if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
     qemu_args+=(
       "-drive" "file=$vm_dir/kernel-modules.ext4.qcow2,format=qcow2,index=0,media=disk"
     )
@@ -1628,7 +1679,7 @@ run a virtual machine.
       "-boot" "d"
       "-cdrom" "$iso_file"
     )
-  elif [ "$VM_CUSTOM_BOOT" != "true" ]; then
+  elif [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
     # 内核配置参数
     qemu_args+=(
       "-kernel" "$VM_PATH/vmlinuz"
