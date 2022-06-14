@@ -163,7 +163,7 @@ cmd_build(){
   # 删除所有虚拟机的内核模块磁盘的快照
   find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
 
-  if [ "$VM_CUSTOM_BOOT" != "true" ]; then
+  if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
     # 建立 kernel 和 initramfs
     cmd_kernel_make "$VM_PATH" "$VM_KERNEL_ID" "$@"
   fi
@@ -349,43 +349,47 @@ cmd_build(){
   fi
 
   # 安装 rootfs
-  eval installer_str=\"$VM_INSTALLER\"
-  echo "install rootfs: $installer_str"
-  "$SHELLDIR/sudo.sh" docker_sudo bash -c "$installer_str"
+  if [ "$VM_INSTALLER" != "null" ]; then
+    eval installer_str=\"$VM_INSTALLER\"
+    echo "install rootfs: $installer_str"
+    "$SHELLDIR/sudo.sh" docker_sudo bash -c "$installer_str"
 
-  # 检查 init 程序
-  if [ ! -x "${ROOTFS}/sbin/init" ] && [ ! -h "${ROOTFS}/sbin/init" ]; then
-    echo "Warnning: no init file in rootfs. please check installer script." >&2
-    # "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
-    # return 1
+    # 检查 init 程序
+    if [ ! -x "${ROOTFS}/sbin/init" ] && [ ! -h "${ROOTFS}/sbin/init" ]; then
+      echo "Warnning: no init file in rootfs. please check installer script." >&2
+      # "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+      # return 1
+    fi
   fi
 
   if [ "$VM_CUSTOM_BOOT" != "true" ]; then
-    # 安装内核、内核模块
-    "$SHELLDIR/sudo.sh" docker_sudo rm -rf "${ROOTFS}/lib/modules"
-    "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/boot.sh" build "$VM_KERNEL_ID" qemu "${ROOTFS}/boot/vmlinuz" "${ROOTFS}/boot/initramfs.img" "${ROOTFS}/lib/modules" "$@"
-
     # 安装 grub 引导
     "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/grub.sh" install_uefi "${ROOTFS}${esp_mnt}" "${ROOTFS}${esp_mnt}"
 
-    # 获取根分区的 uuid
-    local rootfs_s="${ROOTFS//\//\\\/}"
-    local rootfs_device
-    rootfs_device="$(mount | sed -nE "/.* on $rootfs_s /{s/(.*) on $rootfs_s .*/\\1/g;p}")"
-    if [ ! "$rootfs_device" ]; then
-      echo "not a mount point: $ROOTFS" >&2
-      return 1
-    fi
-    local rootfs_uuid
-    rootfs_uuid="$(lsblk "${rootfs_device}" -n -o UUID)"
+    if [ "$VM_KERNEL_ID" != "null" ]; then
+      # 安装内核、内核模块
+      "$SHELLDIR/sudo.sh" docker_sudo rm -rf "${ROOTFS}/lib/modules"
+      "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/boot.sh" build "$VM_KERNEL_ID" qemu "${ROOTFS}/boot/vmlinuz" "${ROOTFS}/boot/initramfs.img" "${ROOTFS}/lib/modules" "$@"
 
-    # 生成 grub 配置
-    "$SHELLDIR/grub.sh" gen_config \
-      "search --no-floppy --fs-uuid --set=root ${rootfs_uuid}" \
-      "/boot/vmlinuz" "/boot/initramfs.img" \
-      "$VM_NAME" \
-      "root=UUID=$rootfs_uuid" | \
-      "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}${esp_mnt}/grub/grub.cfg"
+      # 获取根分区的 uuid
+      local rootfs_s="${ROOTFS//\//\\\/}"
+      local rootfs_device
+      rootfs_device="$(mount | sed -nE "/.* on $rootfs_s /{s/(.*) on $rootfs_s .*/\\1/g;p}")"
+      if [ ! "$rootfs_device" ]; then
+        echo "not a mount point: $ROOTFS" >&2
+        return 1
+      fi
+      local rootfs_uuid
+      rootfs_uuid="$(lsblk "${rootfs_device}" -n -o UUID)"
+
+      # 生成 grub 配置
+      "$SHELLDIR/grub.sh" gen_config \
+        "search --no-floppy --fs-uuid --set=root ${rootfs_uuid}" \
+        "/boot/vmlinuz" "/boot/initramfs.img" \
+        "$VM_NAME" \
+        "root=UUID=$rootfs_uuid" | \
+        "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}${esp_mnt}/grub/grub.cfg"
+    fi
   fi
 
   if [ "$VM_CUSTOM_FSTAB" != "true" ]; then
@@ -1464,7 +1468,7 @@ run a virtual machine.
   # 清理所有的 nbd 设备
   "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
 
-  if [ "$VM_CUSTOM_BOOT" != "true" ]; then
+  if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
     # 确保内核模块的磁盘的快照存在
     if [ ! -f "$vm_dir/kernel-modules.ext4.qcow2" ]; then
       echo "build snapshot: $vm_dir/kernel-modules.ext4.qcow2"
