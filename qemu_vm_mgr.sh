@@ -392,21 +392,23 @@ cmd_build(){
     fi
   fi
 
-  if [ "$VM_CUSTOM_FSTAB" != "true" ]; then
-    # 创建 volume 所需挂载点
-    for ((i = 0; i < ${#VM_VOLUME_TARGET[@]}; i++)); do
-      "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "${ROOTFS}${VM_VOLUME_TARGET[$i]}"
-    done
+  if [ "$VM_INSTALLER" != "null" ]; then
+    if [ "$VM_CUSTOM_FSTAB" != "true" ]; then
+      # 创建 volume 所需挂载点
+      for ((i = 0; i < ${#VM_VOLUME_TARGET[@]}; i++)); do
+        "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "${ROOTFS}${VM_VOLUME_TARGET[$i]}"
+      done
 
-    # 写入 fstab
-    "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}/etc/fstab" <<< "$fstab_str"
-  fi
+      # 写入 fstab
+      "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}/etc/fstab" <<< "$fstab_str"
+    fi
 
-  # 写入 ssh authorized_keys
-  if [ ! -f "$VM_PATH/id_rsa" ]; then
-    ssh-keygen -t rsa -f "$VM_PATH/id_rsa" -N ''
+    # 写入 ssh authorized_keys
+    if [ ! -f "$VM_PATH/id_rsa" ]; then
+      ssh-keygen -t rsa -f "$VM_PATH/id_rsa" -N ''
+    fi
+    "$SHELLDIR/sudo.sh" docker_sudo install -Dm644 "$VM_PATH/id_rsa.pub" "${ROOTFS}/root/.ssh/authorized_keys"
   fi
-  "$SHELLDIR/sudo.sh" docker_sudo install -Dm644 "$VM_PATH/id_rsa.pub" "${ROOTFS}/root/.ssh/authorized_keys"
 
   # 清理非系统磁盘对应的挂载点
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
@@ -1331,16 +1333,24 @@ cmd_run() {
 run a virtual machine.
 
        -d <iso file>   boot from CDROM
+       -p              print the command line instead of execute qemu
+       -f              foreground mode
        -s              redirect console to ttyS0
        -m <size>       memory size
        -h              help.
 "
   local OPTARG OPTIND
-  local serial_tty iso_file memory_size
-  while getopts ":sd:m:h" opt; do
+  local serial_tty foreground_mode print_mode iso_file memory_size
+  while getopts ":sfpd:m:h" opt; do
     case "${opt}" in
       s)
         serial_tty=1
+        ;;
+      f)
+        foreground_mode=1
+        ;;
+      p)
+        print_mode=1
         ;;
       d)
         iso_file="$OPTARG"
@@ -1630,9 +1640,11 @@ run a virtual machine.
   )
 
   # VNC 支持
-  qemu_args+=(
-    "-vnc" "unix:$vm_dir/.vnc"
-  )
+  if [ "$foreground_mode" != "1" ]; then
+    qemu_args+=(
+      "-vnc" "unix:$vm_dir/.vnc"
+    )
+  fi
 
   # monitor 连接支持
   qemu_args+=(
@@ -1702,19 +1714,35 @@ run a virtual machine.
   )
 
   # 启动虚拟机
-  qemu-system-x86_64 "${qemu_args[@]}" &
-  local qemu_pid="$!"
+  if [ "$print_mode" == "1" ]; then
+    printf 'qemu-system-x86_64'
+    local arg
+    for arg in "${qemu_args[@]}"; do
+      if [ "${arg:0:1}" == "-" ]; then
+        printf ' \\\n '
+      fi
+      printf ' %s' "$arg"
+    done
+    printf '\n'
+  else
+    if [ "$foreground_mode" == "1" ]; then
+      exec qemu-system-x86_64 "${qemu_args[@]}"
+    else
+      qemu-system-x86_64 "${qemu_args[@]}" &
+      local qemu_pid="$!"
 
-  # 等待 0.5 秒，如果虚拟机进程不存在则报错
-  sleep 0.5
-  if [ ! -d "/proc/$qemu_pid" ]; then
-    return 1
-  fi
+      # 等待 0.5 秒，如果虚拟机进程不存在则报错
+      sleep 0.5
+      if [ ! -d "/proc/$qemu_pid" ]; then
+        return 1
+      fi
 
-  # 连接串口
-  if [ "$serial_tty" == "1" ]; then
-    trap "" SIGINT
-    exec socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.serial"
+      # 连接串口
+      if [ "$serial_tty" == "1" ]; then
+        trap "" SIGINT
+        exec socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.serial"
+      fi
+    fi
   fi
 }
 
