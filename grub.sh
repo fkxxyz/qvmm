@@ -53,7 +53,53 @@ cmd_install_uefi() {
   # $2 esp root  esp分区的挂载点
   local boot_directory="$1"
   local esp_root="$2"
-  grub-install --target=x86_64-efi --removable --boot-directory="$boot_directory" --efi-directory="$esp_root"
+
+  # grub-install --target=x86_64-efi --removable --boot-directory="$boot_directory" --efi-directory="$esp_root" -v
+  # return
+
+  # 确定 grub 目录所在挂载点以及相对于挂载点的相对路径
+  local grub_mountpoint grub_path
+  grub_mountpoint="$(df --output=target "$boot_directory" | tail -1)"
+  grub_path="$(readlink -f "$boot_directory")"
+  grub_path="${grub_path:${#grub_mountpoint}}"
+
+  # 检查 grub 分区
+  local m_s="${grub_mountpoint//\//\\\/}"
+  local m_device
+  m_device="$(mount | sed -nE "/.* on $m_s /{s/(.*) on $m_s .*/\\1/g;p}")"
+  if [ ! "$m_device" ]; then
+    echo "not a block device mount point: $esp" >&2
+    return 1
+  fi
+
+  # 获取 grub 分区的信息
+  local grub_mountpoint_uuid
+  grub_mountpoint_uuid="$(lsblk "$m_device" -n -o UUID)"
+
+  # 生成 bootx64.efi
+  printf '
+search --no-floppy --fs-uuid %s --set root
+set prefix=($root)%s/grub
+
+configfile /grub.cfg
+' "$grub_mountpoint_uuid" "$grub_path" | install -Dm644 /dev/stdin "$esp_root/EFI/BOOT/grub-stub.cfg"
+  grub-mkimage \
+    --output "$esp_root/EFI/BOOT/bootx64.efi" \
+    --config "$esp_root/EFI/BOOT/grub-stub.cfg" \
+    --prefix '/grub' \
+    --format x86_64-efi \
+    search search_fs_file search_fs_uuid search_label \
+    part_gpt part_msdos \
+    fat \
+    minicmd extcmd \
+    cat ls chain configfile echo halt reboot \
+    ls lsefimmap lsefisystab lsmmap lspci lsacpi lssal \
+    linux
+
+  # 写入 grub 模块文件
+  rm -rf "$boot_directory/grub/x86_64-efi"
+  mkdir -p "$boot_directory/grub/x86_64-efi"
+  cp /usr/lib/grub/x86_64-efi/*.mod "$boot_directory/grub/x86_64-efi"
 }
 
 cmd_install_iso_uefi() {
