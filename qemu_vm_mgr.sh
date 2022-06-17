@@ -96,6 +96,206 @@ cmd_mkfs() {
   esac
 }
 
+cmd_restore() {
+  # 调整系统磁盘
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 调整系统磁盘镜像
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+  local VM_UEFI
+  VM_UEFI="$(jq -r '.uefi' <<< "$scheme_json")"
+  local VM_CUSTOM_BOOT
+  VM_CUSTOM_BOOT="$(jq -r '.custom_boot' <<< "$scheme_json")"
+
+  # 确保没有运行的机器
+  get_status "$VM_PATH" "$VM_UUID"
+  local running_list=()
+  local name
+  for name in "${vm_list[@]}"; do
+    if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
+      running_list+=("$name")
+    fi
+  done
+  if [ "${#running_list[@]}" != "0" ]; then
+    echo "following machines are running. please stop or kill them first:"
+    for name in "${running_list[@]}"; do
+      printf '  %s\n' "$name"
+    done
+    return 1
+  fi
+
+  # 从方案读取到所有磁盘配置
+  local line
+    local disk_id_list=()
+    while IFS='' read -r line; do
+      disk_id_list+=("$line")
+    done < <(jq -r '.disks[].id' <<< "$scheme_json")
+
+    local disk_system_list=()
+    while IFS='' read -r line; do
+      disk_system_list+=("$line")
+    done < <(jq -r '.disks[].system' <<< "$scheme_json")
+
+  mkdir -p "$VM_PATH"
+
+  # 删除所有虚拟机的内核模块磁盘的快照
+  if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
+    find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
+  fi
+
+  # 删除所有系统磁盘的快照
+  for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
+    if [ "${disk_system_list[$i]}" == "true" ]; then
+      find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/disk-${disk_id_list[$i]}.qcow2" \;
+    fi
+  done
+
+  # 清理所有的 nbd 设备
+  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+}
+
+cmd_modify() {
+  # 调整系统磁盘
+  # $1 command
+  local command="$1"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 从方案读取公共配置
+  local VM_NAME
+  VM_NAME="$(jq -r '.name' <<< "$scheme_json")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+  local VM_UEFI
+  VM_UEFI="$(jq -r '.uefi' <<< "$scheme_json")"
+  local VM_CUSTOM_BOOT
+  VM_CUSTOM_BOOT="$(jq -r '.custom_boot' <<< "$scheme_json")"
+
+  # 确保没有运行的机器
+  get_status "$VM_PATH" "$VM_UUID"
+  local running_list=()
+  local name
+  for name in "${vm_list[@]}"; do
+    if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
+      running_list+=("$name")
+    fi
+  done
+  if [ "${#running_list[@]}" != "0" ]; then
+    echo "following machines are running. please stop or kill them first:"
+    for name in "${running_list[@]}"; do
+      printf '  %s\n' "$name"
+    done
+    return 1
+  fi
+
+  # 从方案读取到所有磁盘配置
+  local line
+    local disk_id_list=()
+    while IFS='' read -r line; do
+      disk_id_list+=("$line")
+    done < <(jq -r '.disks[].id' <<< "$scheme_json")
+
+    local disk_system_list=()
+    while IFS='' read -r line; do
+      disk_system_list+=("$line")
+    done < <(jq -r '.disks[].system' <<< "$scheme_json")
+
+  mkdir -p "$VM_PATH"
+
+  # 删除所有虚拟机的内核模块磁盘的快照
+  if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
+    find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
+  fi
+
+  # 删除所有系统磁盘的快照
+  for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
+    if [ "${disk_system_list[$i]}" == "true" ]; then
+      find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/disk-${disk_id_list[$i]}.qcow2" \;
+    fi
+  done
+
+  # 清理所有的 nbd 设备
+  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+
+  # 绑定磁盘到系统 nbd 设备
+  local nbd_device_list=()   # 每个元素类似 /dev/nbd0 的格式
+  for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
+    if [ "${disk_system_list[$i]}" != "true" ]; then
+      continue
+    fi
+    local disk_path="$VM_PATH/disk-${disk_id_list[$i]}.qcow2"
+    nbd_device_list+=("$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$disk_path")")
+  done
+
+  # 读取所有磁盘的挂载点
+  local work_dir="/tmp/qemu_vm.$VM_NAME"
+  local ROOTFS="$work_dir/rootfs"
+  declare -A mount_points_map
+  local mount_point_keys=''
+  local partition_fs_type_list partition_size_list partition_mount_point_list
+  for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
+    if [ "${disk_system_list[$i]}" != "true" ]; then
+      continue
+    fi
+
+    # 从方案读取到所有的分区配置
+      local partition_fs_type_list=()
+      while IFS='' read -r line; do
+        partition_fs_type_list+=("$line")
+      done < <(jq -r ".disks[$i].partitions[].fs_type" <<< "$scheme_json")
+
+      local partition_size_list=()
+      while IFS='' read -r line; do
+        partition_size_list+=("$line")
+      done < <(jq -r ".disks[$i].partitions[].size" <<< "$scheme_json")
+
+      local partition_mount_point_list=()
+      while IFS='' read -r line; do
+        partition_mount_point_list+=("$line")
+      done < <(jq -r ".disks[$i].partitions[].mount_point" <<< "$scheme_json")
+
+    # 记录挂载分区
+    for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
+      mount_point_keys="${mount_point_keys}${ROOTFS}${partition_mount_point_list[$j]}
+"
+      mount_points_map["${ROOTFS}${partition_mount_point_list[$j]}"]="${nbd_device_list[$i]}p$((j+1))"
+    done
+  done
+
+  # 排序挂载分区
+  local mount_point
+  while read -r mount_point; do
+    [ "$mount_point" ] || continue
+    "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "$mount_point"
+    "$SHELLDIR/sudo.sh" docker_systemd_run_sudo mount "${mount_points_map[$mount_point]}" "$mount_point"
+  done < <(echo "$mount_point_keys" | sort -u)
+
+  # 开始调整
+  eval command_str=\"$command\"
+  echo "modify rootfs: $command_str"
+  "$SHELLDIR/sudo.sh" docker_sudo bash -c "$command_str"
+
+  # 解绑虚拟磁盘
+  for ((i = ${#nbd_device_list[@]} - 1; i >= 0; i--)); do
+    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}" >/dev/null || \
+    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}"
+  done
+}
+
 cmd_build(){
   # 构建磁盘镜像
   # $1 script
@@ -112,8 +312,6 @@ cmd_build(){
   # 从方案读取公共配置
   local VM_NAME
   VM_NAME="$(jq -r '.name' <<< "$scheme_json")"
-  local work_dir="/tmp/qemu_vm.$VM_NAME"
-  local ROOTFS="$work_dir/rootfs"
   local VM_KERNEL_ID
   VM_KERNEL_ID="$(jq -r '.kernel' <<< "$scheme_json")"
   local VM_PATH
@@ -161,7 +359,9 @@ cmd_build(){
   mkdir -p "$VM_PATH"
 
   # 删除所有虚拟机的内核模块磁盘的快照
-  find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
+  if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
+    find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
+  fi
 
   if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
     # 建立 kernel 和 initramfs
@@ -217,6 +417,8 @@ cmd_build(){
   local BOOT_DEVICE="${nbd_device_list[0]}"
 
   # 对所有磁盘进行分区，并格式化，读取挂载点
+  local work_dir="/tmp/qemu_vm.$VM_NAME"
+  local ROOTFS="$work_dir/rootfs"
   local esp_mnt
   declare -A mount_points_map
   local mount_point_keys=''
@@ -355,10 +557,12 @@ cmd_build(){
     "$SHELLDIR/sudo.sh" docker_sudo bash -c "$installer_str"
 
     # 检查 init 程序
-    if [ ! -x "${ROOTFS}/sbin/init" ] && [ ! -h "${ROOTFS}/sbin/init" ]; then
-      echo "Warnning: no init file in rootfs. please check installer script." >&2
-      # "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
-      # return 1
+    if [ "$VM_CUSTOM_BOOT" != "true" ]; then
+      if [ ! -x "${ROOTFS}/sbin/init" ] && [ ! -h "${ROOTFS}/sbin/init" ] && [ ! -x "${ROOTFS}/init" ]; then
+        echo "Warnning: no init file in rootfs. please check installer script." >&2
+        # "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+        # return 1
+      fi
     fi
   fi
 
