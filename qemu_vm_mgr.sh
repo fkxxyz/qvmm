@@ -608,7 +608,7 @@ cmd_build(){
     fi
 
     # 写入 ssh authorized_keys
-    if [ ! -f "$VM_PATH/id_rsa" ]; then
+    if [ ! -f "$VM_PATH/id_rsa" ] || [ ! -f "$VM_PATH/id_rsa.pub" ]; then
       ssh-keygen -t rsa -f "$VM_PATH/id_rsa" -N ''
     fi
     "$SHELLDIR/sudo.sh" docker_sudo install -Dm644 "$VM_PATH/id_rsa.pub" "${ROOTFS}/root/.ssh/authorized_keys"
