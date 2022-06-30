@@ -97,7 +97,7 @@ cmd_mkfs() {
 }
 
 cmd_restore() {
-  # 调整系统磁盘
+  # 还原系统磁盘
 
   cmd_check_scheme
 
@@ -1180,6 +1180,99 @@ remove a virtual machine.
   rm -rf "$vm_dir"
 }
 
+cmd_clear() {
+  # 清空数据磁盘
+  local help_msg="Usage: $0 remove [-f] <name>
+remove a virtual machine.
+
+       -y no confirm
+       -h help.
+"
+  local OPTARG OPTIND
+  local force noconfirm
+  while getopts ":yh" opt; do
+    case "${opt}" in
+      y)
+        noconfirm=1
+        ;;
+      h)
+        echo "$help_msg" >&2
+        return
+        ;;
+      \?)
+        echo "$help_msg" >&2
+        return 1
+        ;;
+    esac
+  done
+  shift $((OPTIND -1))
+
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 调整系统磁盘镜像
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 虚拟机文件夹
+  local vm_dir="$VM_PATH/vm-$name"
+  if [ ! -d "$vm_dir" ]; then
+    echo "no such virtual machine: $name" >&2
+    return 1
+  fi
+
+  # 确认清空
+  if [ "$noconfirm" != "1" ]; then
+    local input
+    read -r -p "The data of this virtual machine will be removed. Are you sure? [Y/n] " input
+    if [[ ! "$input" =~ ^[yY]?$ ]]; then
+      return 1
+    fi
+  fi
+
+  # 检查是否已运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
+    kill -9 "${vm_status["pid-vm-${name}"]}"
+  fi
+
+  # 从方案读取到所有磁盘配置
+  local line
+    local disk_id_list=()
+    while IFS='' read -r line; do
+      disk_id_list+=("$line")
+    done < <(jq -r '.disks[].id' <<< "$scheme_json")
+
+    local disk_system_list=()
+    while IFS='' read -r line; do
+      disk_system_list+=("$line")
+    done < <(jq -r '.disks[].system' <<< "$scheme_json")
+
+  mkdir -p "$VM_PATH"
+
+  # 删除虚拟机的内核模块磁盘的快照
+  if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
+    rm -f "${vm_dir}/kernel-modules.ext4.qcow2"
+  fi
+
+  # 删除所有磁盘快照
+  for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
+    rm -f "${vm_dir}/disk-${disk_id_list[$i]}.qcow2"
+  done
+
+  # 清理所有的 nbd 设备
+  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+}
+
 cmd_get_free_port(){
   # $1 最小端口
   local port="$1"
@@ -1748,7 +1841,7 @@ run a virtual machine.
         done
         fdisk_cmd="${fdisk_cmd}w\\n"  # 将改动实际写入到磁盘并退出
         # shellcheck disable=SC2059
-        printf "$fdisk_cmd" | sudo fdisk "$nbd_device" >/dev/null
+        printf "$fdisk_cmd" | "$SHELLDIR/sudo.sh" docker_sudo_i fdisk "$nbd_device" >/dev/null
 
         # 格式化分区
         for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
@@ -2175,12 +2268,15 @@ Commands:
   check                 check dependent commands
 
   build                 build system virtual disk image
+  restore               restore all machines'"'"' system virtual disk image
+  modify <command>      virtual system disks
 
   list                  list all virtial machines
   create <name>         create a new virtial machine
   rename <name> <new name>         rename a virtial machine
   exist <name>          the virtial machine exists
-  remove <name>         remove a virtial machines
+  clear <name>          clear all virtual data disks
+  remove <name>         remove a virtial machine
 
   run <name>            run the virtial machine
   pid <name>            get a virtial machine pid
