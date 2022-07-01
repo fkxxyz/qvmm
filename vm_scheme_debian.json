@@ -4,7 +4,10 @@
   "memory": 1024,
   "kernel": "debian",
   "path": "$HOME/.cache/qemu-vm-debian-sshd",
-  "installer": "\"$SHELLDIR/vm_sshd_rootfs.sh\" build debian \"${ROOTFS}\"",
+  "docker": {
+    "file": "${SHELLDIR}/rootfs/debian.Dockerfile",
+    "tag": "debian-sshd:latest"
+  },
   "volume": {
     "$HOME/.cache/qemu-vm-debian-sshd": "/vm",
     "log": "/var/log"

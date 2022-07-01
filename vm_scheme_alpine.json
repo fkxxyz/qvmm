@@ -4,7 +4,10 @@
   "memory": 1024,
   "kernel": "alpine",
   "path": "$HOME/.cache/qemu-vm-alpine-sshd",
-  "installer": "\"$SHELLDIR/vm_sshd_rootfs.sh\" build alpine \"${ROOTFS}\"",
+  "docker": {
+    "file": "${SHELLDIR}/rootfs/alpine.Dockerfile",
+    "tag": "alpine-sshd:latest"
+  },
   "network": {
     "name": "as588",
     "cidr": "172.122.0.0/16",

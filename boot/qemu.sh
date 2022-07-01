@@ -11,6 +11,8 @@ boot_modules=(
   usb_storage
   ehci_hcd
   uhci_hcd
+  ata_generic
+  ata_piix
 
   virtio_pci
   virtio_blk
@@ -59,6 +61,8 @@ modprobe crc32c_generic
 modprobe usb_storage
 modprobe ehci_hcd
 modprobe uhci_hcd
+modprobe ata_generic
+modprobe ata_piix
 
 modprobe virtio_pci
 modprobe virtio_blk

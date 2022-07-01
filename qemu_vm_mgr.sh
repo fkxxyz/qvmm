@@ -296,7 +296,34 @@ cmd_modify() {
   done
 }
 
-cmd_build(){
+cmd_kbuild() {
+  # $@ 额外 docker build 参数
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 从方案读取公共配置
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_KERNEL_ID
+  VM_KERNEL_ID="$(jq -r '.kernel' <<< "$scheme_json")"
+  local VM_UEFI
+  VM_UEFI="$(jq -r '.uefi' <<< "$scheme_json")"
+  local VM_CUSTOM_BOOT
+  VM_CUSTOM_BOOT="$(jq -r '.custom_boot' <<< "$scheme_json")"
+
+  if [ "$VM_CUSTOM_BOOT" == "true" ] || [ "$VM_UEFI" == "true" ]; then
+    echo "not support" >&2
+  fi
+
+  # 建立 kernel 和 initramfs
+  cmd_kernel_make "$VM_PATH" "$VM_KERNEL_ID" "$@"
+}
+
+cmd_build() {
   # 构建磁盘镜像
   # $1 script
   # $@ 额外 docker build 参数
@@ -326,6 +353,8 @@ cmd_build(){
   VM_CUSTOM_FSTAB="$(jq -r '.custom_fstab' <<< "$scheme_json")"
   local VM_INSTALLER
   VM_INSTALLER="$(jq -r '.installer' <<< "$scheme_json")"
+  local VM_DOCKER
+  VM_DOCKER="$(jq -r '.docker' <<< "$scheme_json")"
 
   # 读取 volume
   declare -A VM_VOLUME_MAP
@@ -338,6 +367,47 @@ cmd_build(){
     VM_VOLUME_SOURCE+=("$source")
     VM_VOLUME_TARGET+=("${VM_VOLUME_MAP["$source"]}")
   done
+
+  # 提前 docker build
+  local VM_DOCKER_FILE VM_DOCKER_TAG VM_DOCKER_CONTEXT
+  if [ "$VM_DOCKER" != "null" ]; then
+    eval "VM_DOCKER_FILE=\"$(jq -r '.docker.file' <<< "$scheme_json")\""
+    VM_DOCKER_TAG="$(jq -r '.docker.tag' <<< "$scheme_json")"
+    eval "VM_DOCKER_CONTEXT=\"$(jq -r '.docker.context' <<< "$scheme_json")\""
+
+    # 确定 tag
+    local docker_build_args=()
+    if [ "$VM_DOCKER_TAG" == "null" ]; then
+      echo "no .docker.tag specified in scheme" >&2
+      return 1
+    fi
+    docker_build_args+=("-t" "$VM_DOCKER_TAG")
+
+    # 确定 docker build 的输入
+    local stdin_file=
+    if [ "$VM_DOCKER_CONTEXT" == "null" ]; then
+      if [ "$VM_DOCKER_FILE" == "null" ]; then
+        echo "both .docker.file and .docker.context is not specified in scheme" >&2
+        return 1
+      fi
+      if [ "$VM_DOCKER_FILE" != "-" ]; then
+        stdin_file="$VM_DOCKER_FILE"
+      fi
+      docker_build_args+=("-")
+    else
+      if [ "$VM_DOCKER_FILE" != "null" ]; then
+        docker_build_args+=("-f" "$VM_DOCKER_FILE")
+      fi
+      docker_build_args+=("$VM_DOCKER_CONTEXT")
+    fi
+
+    # 开始构建
+    if [ "$stdin_file" ]; then
+      docker image build "${docker_build_args[@]}" < "$stdin_file"
+    else
+      docker image build "${docker_build_args[@]}"
+    fi
+  fi
 
   # 确保没有运行的机器
   get_status "$VM_PATH" "$VM_UUID"
@@ -551,6 +621,20 @@ cmd_build(){
   fi
 
   # 安装 rootfs
+  if [ "$VM_DOCKER" != "null" ]; then
+    # 从镜像中复制出所有文件
+    local container
+    container="tmp_container_$(date '+%F-%H-%M-%S-%N')"
+    docker container create --name "$container" "$VM_DOCKER_TAG" ''
+    docker container export "$container" | "$SHELLDIR/sudo.sh" docker_sudo_i tar xf - -C "${ROOTFS}"
+    "$SHELLDIR/sudo.sh" docker_sudo rm -f "${ROOTFS}/.dockerenv"
+    printf 'localhost\n' | "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}/etc/hostname"
+    local resolv_override="${ROOTFS}/etc/resolv.conf.override"
+    if [ -e "$resolv_override" ] || [ -h "$resolv_override" ]; then
+      "$SHELLDIR/sudo.sh" docker_sudo mv "$resolv_override" "${ROOTFS}/etc/resolv.conf"
+    fi
+    docker container rm "$container"
+  fi
   if [ "$VM_INSTALLER" != "null" ]; then
     eval installer_str=\"$VM_INSTALLER\"
     echo "install rootfs: $installer_str"
@@ -1937,9 +2021,13 @@ run a virtual machine.
   )
 
   # VNC 支持
-  if [ "$foreground_mode" != "1" ]; then
+  if [ "$foreground_mode" == "1" ]; then
     qemu_args+=(
-      "-vnc" "unix:$vm_dir/.vnc"
+      "-display" "gtk"
+    )
+  else
+    qemu_args+=(
+      "-display" "vnc=unix:$vm_dir/.vnc"
     )
   fi
 
