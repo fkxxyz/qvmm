@@ -2113,12 +2113,13 @@ run a virtual machine.
     if [ "$foreground_mode" == "1" ]; then
       exec qemu-system-x86_64 "${qemu_args[@]}"
     else
-      qemu-system-x86_64 "${qemu_args[@]}" &
+      qemu-system-x86_64 "${qemu_args[@]}" >"$vm_dir/qemu.log" 2>&1 &
       local qemu_pid="$!"
 
       # 等待 0.5 秒，如果虚拟机进程不存在则报错
       sleep 0.5
       if [ ! -d "/proc/$qemu_pid" ]; then
+        cat "$vm_dir/qemu.log" >&2
         return 1
       fi
 
@@ -2126,6 +2127,8 @@ run a virtual machine.
       if [ "$serial_tty" == "1" ]; then
         trap "" SIGINT
         exec socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.serial"
+      else
+        reset -I
       fi
     fi
   fi
