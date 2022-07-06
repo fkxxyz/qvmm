@@ -2113,21 +2113,25 @@ run a virtual machine.
     if [ "$foreground_mode" == "1" ]; then
       exec qemu-system-x86_64 "${qemu_args[@]}"
     else
-      # 1 秒之后，虚拟机仍在运行则表示成功
-      sleep 1 &
+      # 0.5 秒之后，虚拟机仍在运行则表示成功
+      sleep 0.5 &
       local wait_pid="$!"
 
       # 后台启动 qemu 进程，如果挂了则打印日志并停止等待
       (
         exit_code=0
-        qemu-system-x86_64 "${qemu_args[@]}" >"$vm_dir/qemu.log" || exit_code="$?"
+        if [ "$serial_tty" == "1" ]; then
+          qemu-system-x86_64 "${qemu_args[@]}"
+        else
+          qemu-system-x86_64 "${qemu_args[@]}" >"$vm_dir/qemu.log" 2>&1 || exit_code="$?"
+          cat "$vm_dir/qemu.log" >&2
+        fi
         cat <<< "$exit_code" > "$vm_dir/qemu.exit"
-        cat "$vm_dir/qemu.log" >&2
         kill "$wait_pid"
       ) &
       local qemu_bash_pid="$!"
 
-      # 等待 1 秒或 qemu 退出
+      # 等待 0.5 秒或 qemu 退出
       if ! wait "$wait_pid"; then
         local exit_code
         exit_code="$(cat "$vm_dir/qemu.exit")"
@@ -2137,11 +2141,11 @@ run a virtual machine.
 
       # 连接串口
       if [ "$serial_tty" == "1" ]; then
-        trap "" SIGINT
-        exec socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.serial"
-      else
-        reset -I
+        socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.serial"
       fi
+
+      # 重置终端输入输出
+      reset -I
     fi
   fi
 }
