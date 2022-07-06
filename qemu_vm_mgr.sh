@@ -148,13 +148,13 @@ cmd_restore() {
 
   # 删除所有虚拟机的内核模块磁盘的快照
   if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
-    find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
+    find "$VM_PATH/" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
   fi
 
   # 删除所有系统磁盘的快照
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     if [ "${disk_system_list[$i]}" == "true" ]; then
-      find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/disk-${disk_id_list[$i]}.qcow2" \;
+      find "$VM_PATH/" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/disk-${disk_id_list[$i]}.qcow2" \;
     fi
   done
 
@@ -218,13 +218,13 @@ cmd_modify() {
 
   # 删除所有虚拟机的内核模块磁盘的快照
   if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
-    find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
+    find "$VM_PATH/" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
   fi
 
   # 删除所有系统磁盘的快照
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     if [ "${disk_system_list[$i]}" == "true" ]; then
-      find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/disk-${disk_id_list[$i]}.qcow2" \;
+      find "$VM_PATH/" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/disk-${disk_id_list[$i]}.qcow2" \;
     fi
   done
 
@@ -430,7 +430,7 @@ cmd_build() {
 
   # 删除所有虚拟机的内核模块磁盘的快照
   if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
-    find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
+    find "$VM_PATH/" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
   fi
 
   if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
@@ -730,7 +730,7 @@ cmd_build() {
     fi
 
     # 删除所有虚拟机的快照
-    find "$VM_PATH" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/disk-${disk_id_list[$i]}.qcow2" \;
+    find "$VM_PATH/" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/disk-${disk_id_list[$i]}.qcow2" \;
 
     # 生效磁盘
     local tmp_disk_path="$tmp_disk_dir/disk-${disk_id_list[$i]}.qcow2"
@@ -1404,7 +1404,7 @@ get_status() {
       vm_status["status-vm-${name}"]=0
       vm_list+=("$name")
     fi
-  done < <(find "$vm_path" -type d -name 'vm-*' -printf '%P\n' | cut -c4-)
+  done < <(find "$vm_path/" -type d -name 'vm-*' -printf '%P\n' | cut -c4-)
 
   # 将已运行的路径不存在的标记为路径不存在
   for name in "${vm_list[@]}"; do
