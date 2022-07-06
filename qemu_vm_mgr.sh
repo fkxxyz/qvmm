@@ -2304,6 +2304,34 @@ cmd_stopall() {
 
 cmd_check() {
   type ssh > /dev/null
+  docker --version
+  docker ps > /dev/null
+  docker run --rm busybox:latest true
+  touch /dev/kvm
+  jq --version
+  qemu-img --version
+  qemu-system-x86_64 --version
+  gzip --version
+  local ovmf_path=(
+    "/usr/share/ovmf/x64/OVMF.fd"
+    "/usr/share/ovmf/OVMF.fd"
+  )
+  local ovmf valid_ovmf
+  for ovmf in "${ovmf_path[@]}"; do
+    if [ -f "$ovmf" ]; then
+      valid_ovmf="$ovmf"
+      break
+    fi
+  done
+  if [ ! "$valid_ovmf" ]; then
+    echo "no such firmware: $ovmf" >&2
+    return 1
+  fi
+  echo "ok"
+}
+
+cmd_check_dev() {
+  type ssh > /dev/null
   systemd-run --version
   docker --version
   docker ps > /dev/null
