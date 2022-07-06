@@ -2113,15 +2113,27 @@ run a virtual machine.
     if [ "$foreground_mode" == "1" ]; then
       exec qemu-system-x86_64 "${qemu_args[@]}"
     else
-      qemu-system-x86_64 "${qemu_args[@]}" >"$vm_dir/qemu.log" 2>&1 &
-      local qemu_pid="$!"
+      # 1 秒之后，虚拟机仍在运行则表示成功
+      sleep 1 &
+      local wait_pid="$!"
 
-      # 等待 0.5 秒，如果虚拟机进程不存在则报错
-      sleep 0.5
-      if [ ! -d "/proc/$qemu_pid" ]; then
+      # 后台启动 qemu 进程，如果挂了则打印日志并停止等待
+      (
+        exit_code=0
+        qemu-system-x86_64 "${qemu_args[@]}" >"$vm_dir/qemu.log" || exit_code="$?"
+        cat <<< "$exit_code" > "$vm_dir/qemu.exit"
         cat "$vm_dir/qemu.log" >&2
-        return 1
+        kill "$wait_pid"
+      ) &
+      local qemu_bash_pid="$!"
+
+      # 等待 1 秒或 qemu 退出
+      if ! wait "$wait_pid"; then
+        local exit_code
+        exit_code="$(cat "$vm_dir/qemu.exit")"
+        return "$exit_code"
       fi
+      kill "$qemu_bash_pid"
 
       # 连接串口
       if [ "$serial_tty" == "1" ]; then
