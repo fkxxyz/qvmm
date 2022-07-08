@@ -797,7 +797,7 @@ cmd_call_ssh() {
   local other_args=("$@")
   local ssh_args=()
   if [ "$cmd" ]; then
-    ssh_args+=("-o" "RemoteCommand=$cmd")
+    ssh_args+=("-o" "RemoteCommand=${cmd//%/%%}")
   fi
   ssh_args+=("${other_args[@]}")
   ssh \
