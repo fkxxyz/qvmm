@@ -2145,7 +2145,7 @@ run a virtual machine.
       fi
 
       # 重置终端输入输出
-      reset -I
+      reset -I 2>/dev/null || true
     fi
   fi
 }
