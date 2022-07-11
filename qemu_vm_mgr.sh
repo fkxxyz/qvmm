@@ -680,7 +680,7 @@ cmd_build() {
     fi
   fi
 
-  if [ "$VM_INSTALLER" != "null" ]; then
+  if [ "$VM_INSTALLER" != "null" ] || [ "$VM_DOCKER" != "null" ]; then
     if [ "$VM_CUSTOM_FSTAB" != "true" ]; then
       # 创建 volume 所需挂载点
       for ((i = 0; i < ${#VM_VOLUME_TARGET[@]}; i++)); do
