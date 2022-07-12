@@ -81,15 +81,25 @@ cmd_check_scheme() {
 cmd_mkfs() {
   # 格式化分区
   # $1 device
-  # $2 分区格式
+  # $2 fs type
+  # $3 fs label
   local device="$1"
   local fs_type="$2"
+  local fs_label="$3"
   case "$fs_type" in
     "ext4")
-      mkfs.ext4 -F -O ^has_journal "$device" >/dev/null
+      if [ "$fs_label" ]; then
+        mkfs.ext4 -F -O ^has_journal -L "$fs_label" "$device" >/dev/null
+      else
+        mkfs.ext4 -F -O ^has_journal "$device" >/dev/null
+      fi
       ;;
     "vfat")
-      mkfs.vfat "$device" >/dev/null
+      if [ "$fs_label" ]; then
+        mkfs.vfat -n "$fs_label" "$device" >/dev/null
+      else
+        mkfs.vfat "$device" >/dev/null
+      fi
       ;;
     *)
       echo "Unsupported fs_type: $fs_type" >&2
@@ -543,6 +553,11 @@ cmd_build() {
         return 1
       fi
 
+      local partition_fs_label_list=()
+      while IFS='' read -r line; do
+        partition_fs_label_list+=("$line")
+      done < <(jq -r ".disks[$i].partitions[].fs_label" <<< "$scheme_json")
+
       local partition_size_list=()
       while IFS='' read -r line; do
         partition_size_list+=("$line")
@@ -577,7 +592,11 @@ cmd_build() {
 
     # 格式化分区
     for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
-      "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}"
+      if [ "${partition_fs_label_list[$j]}" != "null" ]; then
+        "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" "${partition_fs_label_list[$j]}"
+      else
+        "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" ""
+      fi
     done
 
     # 记录挂载分区
@@ -1934,6 +1953,11 @@ run a virtual machine.
           return 1
         fi
 
+        local partition_fs_label_list=()
+        while IFS='' read -r line; do
+          partition_fs_label_list+=("$line")
+        done < <(jq -r ".disks[$i].partitions[].fs_label" <<< "$scheme_json")
+
         local partition_size_list=()
         while IFS='' read -r line; do
           partition_size_list+=("$line")
@@ -1970,7 +1994,11 @@ run a virtual machine.
 
         # 格式化分区
         for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
-          "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}"
+          if [ "${partition_fs_label_list[$j]}" != "null" ]; then
+            "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" "${partition_fs_label_list[$j]}"
+          else
+            "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" ""
+          fi
         done
 
         # 解绑磁盘
