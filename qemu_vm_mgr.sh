@@ -209,6 +209,11 @@ cmd_modify() {
       disk_id_list+=("$line")
     done < <(jq -r '.disks[].id' <<< "$scheme_json")
 
+    local disk_size_list=()
+    while IFS='' read -r line; do
+      disk_size_list+=("$line")
+    done < <(jq -r '.disks[].size' <<< "$scheme_json")
+
     local disk_system_list=()
     while IFS='' read -r line; do
       disk_system_list+=("$line")
@@ -237,6 +242,9 @@ cmd_modify() {
     if [ "${disk_system_list[$i]}" != "true" ]; then
       continue
     fi
+    if [ "${disk_size_list[$i]}" == "null" ]; then
+      continue
+    fi
     local disk_path="$VM_PATH/disk-${disk_id_list[$i]}.qcow2"
     nbd_device_list+=("$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$disk_path")")
   done
@@ -247,10 +255,16 @@ cmd_modify() {
   declare -A mount_points_map
   local mount_point_keys=''
   local partition_fs_type_list partition_size_list partition_mount_point_list
+  local nbd_device_index=0
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     if [ "${disk_system_list[$i]}" != "true" ]; then
       continue
     fi
+    if [ "${disk_size_list[$i]}" == "null" ]; then
+      continue
+    fi
+
+    nbd_device="${nbd_device_list[$nbd_device_index]}"
 
     # 从方案读取到所有的分区配置
       local partition_fs_type_list=()
@@ -272,7 +286,7 @@ cmd_modify() {
     for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
       mount_point_keys="${mount_point_keys}${ROOTFS}${partition_mount_point_list[$j]}
 "
-      mount_points_map["${ROOTFS}${partition_mount_point_list[$j]}"]="${nbd_device_list[$i]}p$((j+1))"
+      mount_points_map["${ROOTFS}${partition_mount_point_list[$j]}"]="${nbd_device}p$((j+1))"
     done
   done
 
@@ -351,6 +365,8 @@ cmd_build() {
   VM_CUSTOM_BOOT="$(jq -r '.custom_boot' <<< "$scheme_json")"
   local VM_CUSTOM_FSTAB
   VM_CUSTOM_FSTAB="$(jq -r '.custom_fstab' <<< "$scheme_json")"
+  local VM_CUSTOM_SSH_KEY
+  VM_CUSTOM_SSH_KEY="$(jq -r '.custom_ssh_key' <<< "$scheme_json")"
   local VM_INSTALLER
   VM_INSTALLER="$(jq -r '.installer' <<< "$scheme_json")"
   local VM_DOCKER
@@ -467,6 +483,15 @@ cmd_build() {
       continue
     fi
 
+    # 检查尺寸
+    if [ "${disk_size_list[$i]}" == "null" ]; then
+      if [ ! -f "$VM_PATH/disk-${disk_id_list[$i]}.qcow2" ]; then
+        echo "no size set and no such disk: $VM_PATH/disk-${disk_id_list[$i]}.qcow2" >&2
+        return 1
+      fi
+      continue
+    fi
+
     # 创建磁盘
     local tmp_disk_path="$tmp_disk_dir/disk-${disk_id_list[$i]}.qcow2"
     echo "build: $tmp_disk_path"
@@ -477,6 +502,9 @@ cmd_build() {
   local nbd_device_list=()   # 每个元素类似 /dev/nbd0 的格式
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     if [ "${disk_system_list[$i]}" != "true" ]; then
+      continue
+    fi
+    if [ "${disk_size_list[$i]}" == "null" ]; then
       continue
     fi
     local tmp_disk_path="$tmp_disk_dir/disk-${disk_id_list[$i]}.qcow2"
@@ -493,10 +521,16 @@ cmd_build() {
   declare -A mount_points_map
   local mount_point_keys=''
   local partition_fs_type_list partition_size_list partition_mount_point_list
+  local nbd_device_index=0
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     if [ "${disk_system_list[$i]}" != "true" ]; then
       continue
     fi
+    if [ "${disk_size_list[$i]}" == "null" ]; then
+      continue
+    fi
+
+    nbd_device="${nbd_device_list[$nbd_device_index]}"
 
     # 从方案读取到所有的分区配置
       local partition_fs_type_list=()
@@ -539,18 +573,18 @@ cmd_build() {
     done
     fdisk_cmd="${fdisk_cmd}w\\n"  # 将改动实际写入到磁盘并退出
     # shellcheck disable=SC2059
-    printf "$fdisk_cmd" | "$SHELLDIR/sudo.sh" docker_sudo_i fdisk "${nbd_device_list[$i]}" >/dev/null
+    printf "$fdisk_cmd" | "$SHELLDIR/sudo.sh" docker_sudo_i fdisk "${nbd_device}" >/dev/null
 
     # 格式化分区
     for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
-      "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device_list[$i]}p$((j+1))" "${partition_fs_type_list[$j]}"
+      "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}"
     done
 
     # 记录挂载分区
     for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
       mount_point_keys="${mount_point_keys}${ROOTFS}${partition_mount_point_list[$j]}
 "
-      mount_points_map["${ROOTFS}${partition_mount_point_list[$j]}"]="${nbd_device_list[$i]}p$((j+1))"
+      mount_points_map["${ROOTFS}${partition_mount_point_list[$j]}"]="${nbd_device}p$((j+1))"
     done
 
     # 获取 esp 分区（仅 uefi）
@@ -566,6 +600,8 @@ cmd_build() {
         fi
       fi
     fi
+
+    nbd_device_index=$((nbd_device_index+1))
   done
 
   # 排序挂载分区
@@ -691,11 +727,13 @@ cmd_build() {
       "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}/etc/fstab" <<< "$fstab_str"
     fi
 
-    # 写入 ssh authorized_keys
-    if [ ! -f "$VM_PATH/id_rsa" ] || [ ! -f "$VM_PATH/id_rsa.pub" ]; then
-      ssh-keygen -t rsa -f "$VM_PATH/id_rsa" -N ''
+    if [ "$VM_CUSTOM_SSH_KEY" != "true" ]; then
+      # 写入 ssh authorized_keys
+      if [ ! -f "$VM_PATH/id_rsa" ] || [ ! -f "$VM_PATH/id_rsa.pub" ]; then
+        ssh-keygen -t rsa -f "$VM_PATH/id_rsa" -N ''
+      fi
+      "$SHELLDIR/sudo.sh" docker_sudo install -Dm644 "$VM_PATH/id_rsa.pub" "${ROOTFS}/root/.ssh/authorized_keys"
     fi
-    "$SHELLDIR/sudo.sh" docker_sudo install -Dm644 "$VM_PATH/id_rsa.pub" "${ROOTFS}/root/.ssh/authorized_keys"
   fi
 
   # 清理非系统磁盘对应的挂载点
@@ -726,6 +764,9 @@ cmd_build() {
   # 生效所有创建的虚拟磁盘
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     if [ "${disk_system_list[$i]}" != "true" ]; then
+      continue
+    fi
+    if [ "${disk_size_list[$i]}" == "null" ]; then
       continue
     fi
 
