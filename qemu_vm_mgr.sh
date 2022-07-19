@@ -363,28 +363,36 @@ cmd_build() {
   # 从方案读取公共配置
   local VM_NAME
   VM_NAME="$(jq -r '.name' <<< "$scheme_json")"
-  local VM_KERNEL_ID
-  VM_KERNEL_ID="$(jq -r '.kernel' <<< "$scheme_json")"
   local VM_PATH
   eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
   local VM_UUID
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
-  local VM_UEFI
-  VM_UEFI="$(jq -r '.uefi' <<< "$scheme_json")"
-  local VM_CUSTOM_BOOT
-  VM_CUSTOM_BOOT="$(jq -r '.custom_boot' <<< "$scheme_json")"
-  local VM_CUSTOM_FSTAB
-  VM_CUSTOM_FSTAB="$(jq -r '.custom_fstab' <<< "$scheme_json")"
-  local VM_CUSTOM_SSH_KEY
-  VM_CUSTOM_SSH_KEY="$(jq -r '.custom_ssh_key' <<< "$scheme_json")"
+  local VM_BOOT
+  VM_BOOT="$(jq -r '.boot' <<< "$scheme_json")"
+  local VM_BOOTLOADER
+  VM_BOOTLOADER="$(jq -r '.bootloader' <<< "$scheme_json")"
+  local VM_KERNEL
+  VM_KERNEL="$(jq -r '.kernel' <<< "$scheme_json")"
+  local VM_APPEND
+  VM_APPEND="$(jq -r '.append' <<< "$scheme_json")"
+  local VM_FSTAB
+  VM_FSTAB="$(jq -r '.fstab' <<< "$scheme_json")"
+  [ "$VM_FSTAB" != "null" ] || VM_FSTAB="true"
+  local VM_SSH
+  VM_SSH="$(jq -r '.ssh' <<< "$scheme_json")"
+  [ "$VM_SSH" != "null" ] || VM_SSH="true"
   local VM_INSTALLER
   VM_INSTALLER="$(jq -r '.installer' <<< "$scheme_json")"
   local VM_DOCKER
   VM_DOCKER="$(jq -r '.docker' <<< "$scheme_json")"
 
   # 读取 volume
+  local VM_VOLUME
+  VM_VOLUME="$(jq -r '.volume' <<< "$scheme_json")"
   declare -A VM_VOLUME_MAP
-  eval "$(jq -r '.volume | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$scheme_json")"
+  if [ "$VM_VOLUME" != "null" ]; then
+    eval "$(jq -r '.volume | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$scheme_json")"
+  fi
   local VM_VOLUME_SOURCE VM_VOLUME_TARGET
   VM_VOLUME_SOURCE=()
   VM_VOLUME_TARGET=()
@@ -454,14 +462,12 @@ cmd_build() {
 
   mkdir -p "$VM_PATH"
 
-  # 删除所有虚拟机的内核模块磁盘的快照
-  if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
+  if [ "$VM_BOOT" == "kernel" ]; then
+    # 删除所有虚拟机的内核模块磁盘的快照
     find "$VM_PATH/" -maxdepth 1 -type d -name 'vm-*' -exec rm -f "{}/kernel-modules.ext4.qcow2" \;
-  fi
 
-  if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
     # 建立 kernel 和 initramfs
-    cmd_kernel_make "$VM_PATH" "$VM_KERNEL_ID" "$@"
+    cmd_kernel_make "$VM_PATH" "$VM_KERNEL" "$@"
   fi
 
   # 从方案读取到所有磁盘配置
@@ -527,7 +533,7 @@ cmd_build() {
   # 对所有磁盘进行分区，并格式化，读取挂载点
   local work_dir="/tmp/qemu_vm.$VM_NAME"
   local ROOTFS="$work_dir/rootfs"
-  local esp_mnt
+  local boot_device boot_mnt
   declare -A mount_points_map
   local mount_point_keys=''
   local partition_fs_type_list partition_size_list partition_mount_point_list
@@ -606,13 +612,18 @@ cmd_build() {
       mount_points_map["${ROOTFS}${partition_mount_point_list[$j]}"]="${nbd_device}p$((j+1))"
     done
 
-    # 获取 esp 分区（仅 uefi）
-    if [ "$VM_UEFI" == "true" ]; then
+    # 获取引导分区（或 esp 分区）
+    if [ "$VM_BOOT" == "legacy" ]; then
       if [ "$i" == "0" ]; then
-        if [ ! "$esp_mnt" ]; then
+        boot_device="$nbd_device"
+        boot_mnt="${partition_mount_point_list[0]}"
+      fi
+    elif [ "$VM_BOOT" == "uefi" ]; then
+      if [ "$i" == "0" ]; then
+        if [ ! "$boot_mnt" ]; then
           for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
             if [ "${partition_fs_type_list[$j]}" == "vfat" ]; then
-              esp_mnt="${partition_mount_point_list[$j]}"
+              boot_mnt="${partition_mount_point_list[$j]}"
               break
             fi
           done
@@ -631,10 +642,10 @@ cmd_build() {
     "$SHELLDIR/sudo.sh" docker_systemd_run_sudo mount "${mount_points_map[$mount_point]}" "$mount_point"
   done < <(echo "$mount_point_keys" | sort -u)
 
-  if [ "$VM_CUSTOM_FSTAB" != "true" ]; then
+  if [ "$VM_FSTAB" == "true" ]; then
     # 生成 fstab 配置
     local fstab_str
-    if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
+    if [ "$VM_BOOT" == "kernel" ]; then
       fstab_str='/dev/sda /lib/modules ext4 rw,relatime 0 2
 '
     else
@@ -705,54 +716,63 @@ cmd_build() {
     fi
   fi
 
-  if [ "$VM_CUSTOM_BOOT" != "true" ]; then
-    # 安装 grub 引导
-    "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/grub.sh" install_uefi "${ROOTFS}${esp_mnt}" "${ROOTFS}${esp_mnt}"
-
-    if [ "$VM_KERNEL_ID" != "null" ]; then
+  # 安装引导
+  if [ "$VM_BOOT" != "kernel" ]; then
+    if [ "$VM_KERNEL" != "null" ]; then
       # 安装内核、内核模块
       "$SHELLDIR/sudo.sh" docker_sudo rm -rf "${ROOTFS}/lib/modules"
-      "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/boot.sh" build "$VM_KERNEL_ID" qemu "${ROOTFS}/boot/vmlinuz" "${ROOTFS}/boot/initramfs.img" "${ROOTFS}/lib/modules" "$@"
+      "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/boot.sh" build "$VM_KERNEL" qemu "${ROOTFS}/boot/vmlinuz" "${ROOTFS}/boot/initramfs.img" "${ROOTFS}/lib/modules" "$@"
+    fi
 
-      # 获取根分区的 uuid
+    # 获取根分区的 uuid （供引导器使用）
+    local rootfs_uuid
+    if [ "$VM_BOOTLOADER" != "null" ]; then
       local rootfs_s="${ROOTFS//\//\\\/}"
       local rootfs_device
       rootfs_device="$(mount | sed -nE "/.* on $rootfs_s /{s/(.*) on $rootfs_s .*/\\1/g;p}")"
-      if [ ! "$rootfs_device" ]; then
-        echo "not a mount point: $ROOTFS" >&2
-        return 1
+      if [ "$rootfs_device" ]; then
+        rootfs_uuid="$(lsblk "${rootfs_device}" -n -o UUID)"
       fi
-      local rootfs_uuid
-      rootfs_uuid="$(lsblk "${rootfs_device}" -n -o UUID)"
+    fi
 
-      # 生成 grub 配置
-      "$SHELLDIR/grub.sh" gen_config \
-        "search --no-floppy --fs-uuid --set=root ${rootfs_uuid}" \
-        "/boot/vmlinuz" "/boot/initramfs.img" \
-        "$VM_NAME" \
-        "root=UUID=$rootfs_uuid" | \
-        "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}${esp_mnt}/grub/grub.cfg"
+    if [ "$VM_BOOTLOADER" == "grub" ]; then
+      # 安装 grub 引导
+      if [ "$VM_BOOT" == "legacy" ]; then
+        "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/grub.sh" install_legacy "${ROOTFS}${boot_mnt}" "${boot_device}"
+      else
+        "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/grub.sh" install_uefi "${ROOTFS}${boot_mnt}" "${ROOTFS}${boot_mnt}"
+      fi
+
+      if [ "$VM_KERNEL" != "null" ] && [ "$rootfs_uuid" ]; then
+        # 生成 grub 配置
+        "$SHELLDIR/grub.sh" gen_config \
+          "search --no-floppy --fs-uuid --set=root ${rootfs_uuid}" \
+          "/boot/vmlinuz" "/boot/initramfs.img" \
+          "$VM_NAME" \
+          "root=UUID=$rootfs_uuid $VM_APPEND" | \
+          "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}${boot_mnt}/grub/grub.cfg"
+      fi
     fi
   fi
 
-  if [ "$VM_INSTALLER" != "null" ] || [ "$VM_DOCKER" != "null" ]; then
-    if [ "$VM_CUSTOM_FSTAB" != "true" ]; then
-      # 创建 volume 所需挂载点
-      for ((i = 0; i < ${#VM_VOLUME_TARGET[@]}; i++)); do
-        "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "${ROOTFS}${VM_VOLUME_TARGET[$i]}"
-      done
+  # 写入 fstab
+  if [ "$VM_FSTAB" == "true" ]; then
+    # 创建 volume 所需挂载点
+    for ((i = 0; i < ${#VM_VOLUME_TARGET[@]}; i++)); do
+      "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "${ROOTFS}${VM_VOLUME_TARGET[$i]}"
+    done
 
-      # 写入 fstab
-      "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}/etc/fstab" <<< "$fstab_str"
-    fi
+    # 写入 fstab
+    "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}/etc/fstab" <<< "$fstab_str"
+  fi
 
-    if [ "$VM_CUSTOM_SSH_KEY" != "true" ]; then
-      # 写入 ssh authorized_keys
-      if [ ! -f "$VM_PATH/id_rsa" ] || [ ! -f "$VM_PATH/id_rsa.pub" ]; then
-        ssh-keygen -t rsa -f "$VM_PATH/id_rsa" -N ''
-      fi
-      "$SHELLDIR/sudo.sh" docker_sudo install -Dm644 "$VM_PATH/id_rsa.pub" "${ROOTFS}/root/.ssh/authorized_keys"
+  # 写入 ssh key
+  if [ "$VM_CUSTOM_SSH_KEY" != "true" ]; then
+    # 写入 ssh authorized_keys
+    if [ ! -f "$VM_PATH/id_rsa" ] || [ ! -f "$VM_PATH/id_rsa.pub" ]; then
+      ssh-keygen -t rsa -f "$VM_PATH/id_rsa" -N ''
     fi
+    "$SHELLDIR/sudo.sh" docker_sudo install -Dm644 "$VM_PATH/id_rsa.pub" "${ROOTFS}/root/.ssh/authorized_keys"
   fi
 
   # 清理非系统磁盘对应的挂载点
@@ -1831,14 +1851,12 @@ run a virtual machine.
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
   local VM_MEMORY
   VM_MEMORY="$(jq -r '.memory' <<< "$scheme_json")"
-  local VM_UEFI
-  VM_UEFI="$(jq -r '.uefi' <<< "$scheme_json")"
   local VM_APPEND
   VM_APPEND="$(jq -r '.append' <<< "$scheme_json")"
   local VM_BRIDGE
   VM_BRIDGE="$(jq -r '.network.name' <<< "$scheme_json")"
-  local VM_CUSTOM_BOOT
-  VM_CUSTOM_BOOT="$(jq -r '.custom_boot' <<< "$scheme_json")"
+  local VM_BOOT
+  VM_BOOT="$(jq -r '.boot' <<< "$scheme_json")"
 
   if [ ! "$memory_size" ]; then
     memory_size="$VM_MEMORY"
@@ -1874,8 +1892,12 @@ run a virtual machine.
   fi
 
   # 读取 volume
+  local VM_VOLUME
+  VM_VOLUME="$(jq -r '.volume' <<< "$scheme_json")"
   declare -A VM_VOLUME_MAP
-  eval "$(jq -r '.volume | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$scheme_json")"
+  if [ "$VM_VOLUME" != "null" ]; then
+    eval "$(jq -r '.volume | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$scheme_json")"
+  fi
   local VM_VOLUME_SOURCE VM_VOLUME_TARGET
   VM_VOLUME_SOURCE=()
   VM_VOLUME_TARGET=()
@@ -1919,7 +1941,7 @@ run a virtual machine.
   # 清理所有的 nbd 设备
   "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
 
-  if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
+  if [ "$VM_BOOT" == "kernel" ]; then
     # 确保内核模块的磁盘的快照存在
     if [ ! -f "$vm_dir/kernel-modules.ext4.qcow2" ]; then
       echo "build snapshot: $vm_dir/kernel-modules.ext4.qcow2"
@@ -2036,8 +2058,11 @@ run a virtual machine.
   # 名称参数
   qemu_args+=("-name" "${VM_NAME}-${VM_UUID}-vm-${name}")
 
+  # 机器选择
+  qemu_args+=("-machine" "pc")
+
   # kvm 支持
-  qemu_args+=("-machine" "pc,accel=kvm")
+  qemu_args+=("-accel" "kvm")
 
   # 内存设置
   qemu_args+=("-m" "$memory_size")
@@ -2046,7 +2071,7 @@ run a virtual machine.
   qemu_args+=("-smp" "4,sockets=4,cores=1,threads=1")
 
   # bios 设置
-  if [ "$VM_UEFI" == "true" ]; then
+  if [ "$VM_BOOT" == "uefi" ]; then
     local ovmf_path=(
       "/usr/share/ovmf/x64/OVMF.fd"
       "/usr/share/ovmf/OVMF.fd"
@@ -2067,7 +2092,7 @@ run a virtual machine.
 
   # 磁盘配置参数
   local index=0
-  if [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
+  if [ "$VM_BOOT" == "kernel" ]; then
     qemu_args+=(
       "-drive" "file=$vm_dir/kernel-modules.ext4.qcow2,format=qcow2,index=0,media=disk"
     )
@@ -2149,7 +2174,7 @@ run a virtual machine.
       "-boot" "d"
       "-cdrom" "$iso_file"
     )
-  elif [ "$VM_CUSTOM_BOOT" != "true" ] && [ "$VM_UEFI" != "true" ]; then
+  elif [ "$VM_BOOT" == "kernel" ]; then
     # 内核配置参数
     qemu_args+=(
       "-kernel" "$VM_PATH/vmlinuz"

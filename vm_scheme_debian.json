@@ -2,15 +2,12 @@
   "name": "debian-sshd",
   "uuid": "123a85a0-6901-4264-9d27-81f32cc3c156",
   "memory": 1024,
-  "kernel": "debian",
   "path": "$HOME/.cache/qemu-vm-debian-sshd",
+  "boot": "kernel",
+  "kernel": "debian",
   "docker": {
     "file": "${SHELLDIR}/rootfs/debian.Dockerfile",
     "tag": "debian-sshd:latest"
-  },
-  "volume": {
-    "$HOME/.cache/qemu-vm-debian-sshd": "/vm",
-    "log": "/var/log"
   },
   "disks": [
     {

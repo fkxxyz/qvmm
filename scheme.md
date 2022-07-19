@@ -1,0 +1,180 @@
+## 简介
+
+本文是方案配置文档，文档为 json 格式，接下来逐一介绍每个字段
+
+## name
+
+方案名称，string 类型，必选。不可含有引号、空格等特殊字符，长度不超过 64
+
+
+
+## uuid
+
+方案的 uuid，string 类型，必选。全球唯一，请用 uuidgen 生成
+
+
+
+## memory
+
+默认运行内存大小，number 类型，必选。单位为 m，例如 1024 代表 1G 运行内存
+
+
+
+## path
+
+虚拟机磁盘等数据存放的位置，string 类型，必选。支持环境变量
+
+
+
+## boot
+
+引导方式，string 类型，必选。有以下引导方式可选
+
+- kernel
+
+  直接引导内核和 initramfs
+
+- legacy
+
+  传统的 bios+mbr 磁盘引导
+
+- uefi
+
+  uefi 引导
+
+
+
+## bootloader
+
+引导器，string 类型，可选，仅在 boot 值为 legacy 或 uefi 才生效，有以下引导器可选
+
+- grub
+
+  [grub](https://www.gnu.org/software/grub/) 引导器
+
+引导逻辑分别为
+
+- legacy 寻找第一块磁盘的第一个分区作为活动分区
+- uefi 寻找第一块磁盘的第一个 vfat 文件系统的分区，作为其 ESP 分区
+
+
+
+## kernel
+
+内核，string 类型，可选。
+
+- 当 boot 值为 kernel 时，会生成内核到主机文件系统中由 qemu 直接加载
+- 当 boot 值为 legacy 或 uefi 时，会生成内核到虚拟机文件系统中由引导器加载
+- 如果该值为空，则表示不生成内核，那么必须在 docker 或 installer 字段里确保自行生成了内核，否则系统无法启动。
+
+有以下内核可选
+
+- debian
+- ubuntu-20
+- archlinux
+- alpine
+
+
+
+## append
+
+内核参数，string 类型，可选
+
+
+
+## docker
+
+用 docker 安装支持，object 类型，可选。有如下字段
+
+### file
+
+[Dockerfile](https://docs.docker.com/engine/reference/builder/) 的路径，string 类型，可选。如果不指定该 file 字段，那么后面的 context 字段必须指定且含有 Dockerfile
+
+### tag
+
+docker image [tag](https://docs.docker.com/engine/reference/commandline/build/#tag-an-image--t)，string 类型，必选。会在 build 阶段根据 Dockerfile 制作出的 docker 镜像的 tag
+
+### context
+
+docker build [context](https://docs.docker.com/engine/reference/commandline/build/#description)，string 类型，可选。docker build 的构建上下文
+
+
+
+## installer
+
+安装命令，string 类型，可选。支持环境变量，可写任意命令，支持的环境变量
+
+- ROOTFS 已挂载好的根路径
+- VM_PATH 上述 path 字段对应的路径
+
+
+
+## fstab
+
+是否自动构建 fstab，boolean 类型，可选，默认为 true。
+
+注意，当 installer 字段没有生成 fstab 且没有自动生成 fstab 时，除根分区之外的其它分区将不会自动挂载
+
+
+
+## ssh
+
+是否自动生成 ssh key，boolean 类型，可选，默认为 true。
+
+注意，当 installer 字段没有生成 ssh key 且没有自动生成 ssh key 时，ssh 命令和依赖 ssh 的命令将无法使用
+
+
+
+## volume
+
+与主机的共享文件夹列表，object 类型，可选。object 中每一个 key-value 对都对应一个共享文件夹，其意义如下
+
+### key
+
+主机路径（host path），string 类型，必选。即可以是路径，也可以是一个 id，当它为 id 时，路径会被持久化到 虚拟磁盘的同路径中
+
+### value
+
+虚拟机内路径（guest path），string 类型，必选
+
+
+
+## disks
+
+磁盘列表，array 类型，必选。数组中每个元素都是 object 类型，格式如下
+
+### id
+
+id，string 类型，必选。qcow2虚拟磁盘会以 id 命名，不能与其它磁盘的 id 重复
+
+### size
+
+磁盘总大小，string 类型，可选。格式与 [qemu-img](https://linux.die.net/man/1/qemu-img) 的 size 参数相同，例如 16G。如果该值为空，则表示 build 时不要构建该磁盘（该磁盘文件必须提前存在）
+
+### system
+
+是否为系统盘，boolean 类型，可选，默认为 false。
+
+- true 该磁盘会在每次 build 时重建，并删除掉所有该磁盘的快照，不要在里面保存重要数据
+- false 表示该磁盘为数据盘，会在每次 run 时建立，重新 build 不会影响数据盘，只要执行 clear 才会清空数据盘
+
+### partitions
+
+分区列表，array 类型，可选。数组中每个元素都是 object 类型，格式如下
+
+#### fs_type
+
+文件系统类型，string 类型，可选。目前支持的文件系统类型有 ext4、vfat
+
+#### fs_label
+
+分区的标签，string 类型，可选
+
+#### size
+
+分区尺寸，string 类型，必选。格式与 fdisk 的 [SIZE](https://man7.org/linux/man-pages/man8/fdisk.8.html#SIZES) 格式相同（没有+/-符号），例如 16G。如果该值为 full，则表示该分区充满整个磁盘
+
+#### mount_point
+
+虚拟机内挂载点，string 类型，可选。
+

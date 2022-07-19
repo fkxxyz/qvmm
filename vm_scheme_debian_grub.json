@@ -2,17 +2,13 @@
   "name": "debian-grub-sshd",
   "uuid": "0687c30e-c92b-4dc4-9418-6d22539bb860",
   "memory": 1024,
+  "boot": "legacy",
+  "bootloader": "grub",
   "kernel": "debian",
   "path": "$HOME/.cache/qemu-vm-debian-grub-sshd",
-  "custom_boot": true,
-  "installer": "\"$SHELLDIR/boot.sh\" boot debian qemu grub \"${ROOTFS}/boot/ESP\" \"${ROOTFS}\" \"${BOOT_DEVICE}\"",
   "docker": {
     "file": "${SHELLDIR}/rootfs/debian.Dockerfile",
     "tag": "debian-sshd:latest"
-  },
-  "volume": {
-    "$HOME/.cache/qemu-vm-debian-sshd": "/vm",
-    "log": "/var/log"
   },
   "disks": [
     {

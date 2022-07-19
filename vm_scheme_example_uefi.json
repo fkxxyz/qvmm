@@ -2,8 +2,9 @@
   "name": "busybox-uefi",
   "uuid": "69847c93-a015-4723-8c41-615d001edb23",
   "memory": 1024,
+  "boot": "uefi",
+  "bootloader": "grub",
   "kernel": "alpine",
-  "uefi": true,
   "path": "$HOME/.cache/qemu-vm-busybox-uefi",
   "installer": "\"$SHELLDIR/busybox_rootfs.sh\" build \"${ROOTFS}\"",
   "volume": {

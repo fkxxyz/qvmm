@@ -2,8 +2,9 @@
   "name": "alpine-sshd",
   "uuid": "5883c5b7-204d-46e1-8e18-7db45663ef4f",
   "memory": 1024,
-  "kernel": "alpine",
   "path": "$HOME/.cache/qemu-vm-alpine-sshd",
+  "boot": "kernel",
+  "kernel": "alpine",
   "docker": {
     "file": "${SHELLDIR}/rootfs/alpine.Dockerfile",
     "tag": "alpine-sshd:latest"
@@ -15,10 +16,6 @@
     "range0": "172.122.1.2",
     "range1": "172.122.2.254",
     "dns": "202.103.24.68"
-  },
-  "volume": {
-    "$HOME/.cache/qemu-vm-alpine-sshd": "/vm",
-    "log": "/var/log"
   },
   "disks": [
     {

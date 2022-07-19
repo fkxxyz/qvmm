@@ -2,7 +2,8 @@
   "name": "grub-uefi",
   "uuid": "0b6b194a-6e1a-43c5-acc6-636ac14f3ed3",
   "memory": 1024,
-  "uefi": true,
+  "boot": "uefi",
+  "bootloader": "grub",
   "path": "$HOME/.cache/qemu-vm-grub-uefi",
   "volume": {},
   "disks": [

@@ -2,16 +2,13 @@
   "name": "debian-uefi-sshd",
   "uuid": "6bfc5817-b769-4cf6-b429-3052e35eeb80",
   "memory": 1024,
+  "boot": "uefi",
+  "bootloader": "grub",
   "kernel": "debian",
-  "uefi": true,
   "path": "$HOME/.cache/qemu-vm-debian-sshd",
   "docker": {
     "file": "${SHELLDIR}/rootfs/debian.Dockerfile",
     "tag": "debian-sshd:latest"
-  },
-  "volume": {
-    "$HOME/.cache/qemu-vm-debian-sshd": "/vm",
-    "log": "/var/log"
   },
   "disks": [
     {
