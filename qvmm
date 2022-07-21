@@ -2111,7 +2111,7 @@ run a virtual machine.
 
   # USB 支持
   qemu_args+=(
-    "-device" "piix3-usb-uhci"
+    "-device" "qemu-xhci"
   )
 
   # VNC 支持
