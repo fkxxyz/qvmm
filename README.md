@@ -287,6 +287,12 @@ export SCHEME=~/qvmm/debian/scheme.json
 ./qvmm scp vm1 /etc/hosts root@127.0.0.1:~
 ```
 
+sftp
+
+```shell
+./qvmm sftp vm1
+```
+
 
 
 **查看 qemu 的参数**
