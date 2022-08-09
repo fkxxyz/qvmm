@@ -10,6 +10,10 @@ cmd_docker_sudo_i() {
   docker run --rm -i --init --net=host --privileged --cap-add=all -v /:/opt busybox:latest chroot /opt bash -c "cd '$(pwd)' && \"\${@}\"" '' "$@"
 }
 
+cmd_docker_sudo_it() {
+  docker run --rm -it --init --net=host --privileged --cap-add=all -v /:/opt busybox:latest chroot /opt bash -c "cd '$(pwd)' && \"\${@}\"" '' "$@"
+}
+
 cmd_docker_systemd_run_sudo() {
   docker run --rm --init --net=host --privileged --cap-add=all -v /:/opt busybox:latest \
     chroot /opt \

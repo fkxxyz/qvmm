@@ -6,7 +6,7 @@ SHELLDIR="$(dirname "$(readlink -f "$0")")"
 declare -A vm_status
 
 if [ "$UID" == "0" ]; then
-  if [ "$1" != "mkfs" ]; then
+  if [ "$1" != "mkfs" ] && [ "$1" != "fsck0" ]; then
     echo "not allowed execution as root" >&2
     exit 1
   fi
@@ -100,6 +100,26 @@ cmd_mkfs() {
       else
         mkfs.vfat "$device" >/dev/null
       fi
+      ;;
+    *)
+      echo "Unsupported fs_type: $fs_type" >&2
+  esac
+}
+
+cmd_fsck0() {
+  # 检查并修复分区的文件系统错误
+  # $1 device
+  # $2 fs type
+  local device="$1"
+  local fs_type="$2"
+  case "$fs_type" in
+    "ext4")
+      echo "execute: fsck.ext4 $device"
+      fsck.ext4 "$device"
+      ;;
+    "vfat")
+      echo "execute: fsck.vfat $device"
+      fsck.vfat "$device"
       ;;
     *)
       echo "Unsupported fs_type: $fs_type" >&2
@@ -312,6 +332,94 @@ cmd_modify() {
   eval command_str=\"$command\"
   echo "modify rootfs: $command_str"
   "$SHELLDIR/sudo.sh" docker_sudo bash -c "$command_str"
+
+  # 解绑虚拟磁盘
+  for ((i = ${#nbd_device_list[@]} - 1; i >= 0; i--)); do
+    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}" >/dev/null || \
+    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}"
+  done
+}
+
+cmd_fsck() {
+  # 检查并修复所有文件系统错误
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 从方案读取公共配置
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否已运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
+    echo "virtual machine is already running: $name" >&2
+    return 1
+  fi
+
+  # 虚拟机文件夹
+  local vm_dir="$VM_PATH/vm-$name"
+  if [ ! -d "$vm_dir" ]; then
+    echo "no such virtual machine: $name" >&2
+    return 1
+  fi
+
+  # 从方案读取到所有磁盘配置
+  local line
+    local disk_id_list=()
+    while IFS='' read -r line; do
+      disk_id_list+=("$line")
+    done < <(jq -r '.disks[].id' <<< "$scheme_json")
+
+    local disk_size_list=()
+    while IFS='' read -r line; do
+      disk_size_list+=("$line")
+    done < <(jq -r '.disks[].size' <<< "$scheme_json")
+
+    local disk_system_list=()
+    while IFS='' read -r line; do
+      disk_system_list+=("$line")
+    done < <(jq -r '.disks[].system' <<< "$scheme_json")
+
+  mkdir -p "$VM_PATH"
+
+  # 清理所有的 nbd 设备
+  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+
+  # 绑定所有快照磁盘到系统 nbd 设备
+  local nbd_device_list=()   # 每个元素类似 /dev/nbd0 的格式
+  for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
+    if [ "${disk_size_list[$i]}" == "null" ]; then
+      continue
+    fi
+    local disk_path="$vm_dir/disk-${disk_id_list[$i]}.qcow2"
+    if [ ! -f "$disk_path" ]; then
+      continue
+    fi
+    nbd_device_list+=("$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$disk_path")")
+  done
+
+  # 检查所有分区
+  local nbd_device fs_type
+  local i j
+  for ((i = 0; i < ${#nbd_device_list[@]}; i++)); do
+    local elems=()
+    while read -r nbd_device fs_type; do
+      elems+=("$nbd_device" "$fs_type")
+    done < <(lsblk "${nbd_device_list["$i"]}" -JOb | jq -r '.blockdevices[].children[] | "\(.path) \(.fstype)"')
+    for ((j = 0; j < ${#elems[@]}; j+=2)); do
+      "$SHELLDIR/sudo.sh" docker_sudo_it "$0" fsck0 "${elems["$j"]}" "${elems["$((j+1))"]}"
+      printf '\n'
+    done
+  done
 
   # 解绑虚拟磁盘
   for ((i = ${#nbd_device_list[@]} - 1; i >= 0; i--)); do
@@ -2548,6 +2656,7 @@ Commands:
   rename <name> <new name>         rename a virtial machine
   exist <name>          the virtial machine exists
   clear <name>          clear all virtual data disks
+  fsck <name>           fsck all virtual data disks
   remove <name>         remove a virtial machine
 
   run <name>            run the virtial machine
