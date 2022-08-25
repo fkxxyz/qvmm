@@ -1949,11 +1949,12 @@ run a virtual machine.
        -f              foreground mode
        -s              redirect console to ttyS0
        -m <size>       memory size
+       -t <tuntap>     add custom tuntap dev
        -h              help.
 "
   local OPTARG OPTIND
-  local serial_tty foreground_mode print_mode iso_file memory_size
-  while getopts ":sfpd:m:h" opt; do
+  local serial_tty foreground_mode print_mode iso_file memory_size tuntap
+  while getopts ":sfpd:m:t:h" opt; do
     case "${opt}" in
       s)
         serial_tty=1
@@ -1969,6 +1970,9 @@ run a virtual machine.
         ;;
       m)
         memory_size="$OPTARG"
+        ;;
+      t)
+        tuntap="$OPTARG"
         ;;
       h)
         echo "$help_msg" >&2
@@ -2100,6 +2104,28 @@ run a virtual machine.
     fi
   fi
 
+  # 确保配置文件存在
+  if [ ! -f "$vm_dir/config.env" ]; then
+    touch "$vm_dir/config.env"
+  fi
+  local CUSTOM_TAP_MAC
+  source "$vm_dir/config.env"
+
+  # 确保 nvram 存在
+  if [ "$VM_BOOT" == "uefi" ]; then
+    if [ ! -f "$vm_dir/nvram.fd" ]; then
+      dd if=/dev/zero of="$vm_dir/nvram.fd" bs=128K count=1
+    fi
+  fi
+
+  if [ "$tuntap" ]; then
+    # mac 地址随机生成
+    if [ ! "$CUSTOM_TAP_MAC" ]; then
+      CUSTOM_TAP_MAC="$(printf '52:54:00:%02x:%02x:%02x' "$((RANDOM%256))" "$((RANDOM%256))" "$((RANDOM%256))")"
+    fi
+    printf '\nCUSTOM_TAP_MAC=%s\n' "$CUSTOM_TAP_MAC" > "$vm_dir/config.env"
+  fi
+
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     local disk_path="$vm_dir/disk-${disk_id_list[$i]}.qcow2"
     if [ -f "$disk_path" ]; then
@@ -2210,7 +2236,11 @@ run a virtual machine.
   qemu_args+=("-name" "${VM_NAME}-${VM_UUID}-vm-${name}")
 
   # 机器选择
-  qemu_args+=("-machine" "pc")
+  if [ "$VM_BOOT" == "uefi" ]; then
+    qemu_args+=("-machine" "pc,pflash0=libvirt-pflash0-format,pflash1=libvirt-pflash1-format")
+  else
+    qemu_args+=("-machine" "pc")
+  fi
 
   # kvm 支持
   qemu_args+=("-accel" "kvm")
@@ -2238,7 +2268,12 @@ run a virtual machine.
       echo "no such firmware: $ovmf" >&2
       return 1
     fi
-    qemu_args+=("-bios" "$valid_ovmf")
+    qemu_args+=(
+      -blockdev "driver=file,filename=$valid_ovmf,node-name=libvirt-pflash0-storage,auto-read-only=true,discard=unmap" \
+      -blockdev "node-name=libvirt-pflash0-format,read-only=true,driver=raw,file=libvirt-pflash0-storage" \
+      -blockdev "driver=file,filename=$vm_dir/nvram.fd,node-name=libvirt-pflash1-storage,auto-read-only=true,discard=unmap" \
+      -blockdev "node-name=libvirt-pflash1-format,read-only=false,driver=raw,file=libvirt-pflash1-storage" \
+    )
   fi
 
   # 磁盘配置参数
@@ -2312,6 +2347,12 @@ run a virtual machine.
     "-netdev" "user,hostfwd=tcp::$ssh_port-:22,id=eth"
     "-device" "virtio-net-pci,netdev=eth"
   )
+  if [ "$tuntap" ]; then
+    qemu_args+=(
+      "-netdev" "tap,id=eth_c,ifname=${tuntap},script=$SHELLDIR/qemu-ifup,downscript=no"
+      "-device" "virtio-net-pci,netdev=eth_c,mac=$CUSTOM_TAP_MAC"
+    )
+  fi
   if [ "$VM_BRIDGE" != "null" ]; then
     qemu_args+=(
       "-netdev" "tap,id=eth_tuntap,ifname=${tuntap_name},script=$SHELLDIR/qemu-ifup,downscript=no"
