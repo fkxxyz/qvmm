@@ -88,6 +88,10 @@ if [ ! "$iso_root" ]; then
   echo "Error: no iso_root" >&2
   ash
 fi
+if [ "${iso_root:0:6}" == "LABEL=" ]; then
+  label="${iso_root:6}"
+  iso_root="$(blkid | sed -nE '"'"'/LABEL="'"'"'"$label"'"'"'"/{s/^([^:]+):.*/\1/g;p}'"'"' | sort | head -1)"
+fi
 if ! mount "$iso_root" /run/iso_boot/iso_root; then
   echo "Error: mount failed: $iso_root" >&2
   ash
