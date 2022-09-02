@@ -1621,7 +1621,7 @@ get_status() {
   while IFS='' read -r line; do
     name="$(sed -E "s/.*${vm_uuid}-vm-([^[:space:]]+) .*/\1/g" <<< "$line")"
     pid="$(cut -d' ' -f1 <<< "$line")"
-    port="$(sed -E 's/.*,hostfwd=tcp::([[:digit:]]+)-:22[^[:digit:]].*/\1/g' <<< "$line")"
+    port="$(sed -nE '/user,hostfwd=tcp::.*:22/{s/.*,hostfwd=tcp::([[:digit:]]+)-:22[^[:digit:]].*/\1/g;p}' <<< "$line")"
     vm_status["status-vm-${name}"]=1
     vm_status["pid-vm-${name}"]="$pid"
     vm_status["port-vm-${name}"]="$port"
@@ -2015,12 +2015,13 @@ run a virtual machine.
        -f              foreground mode
        -s              redirect console to ttyS0
        -m <size>       memory size
+       -n              no default network
        -t <tuntap>     add custom tuntap dev
        -h              help.
 "
   local OPTARG OPTIND
-  local serial_tty foreground_mode print_mode iso_file memory_size tuntap
-  while getopts ":sfpd:m:t:h" opt; do
+  local serial_tty foreground_mode print_mode iso_file memory_size no_default_network tuntap
+  while getopts ":sfpd:m:nt:h" opt; do
     case "${opt}" in
       s)
         serial_tty=1
@@ -2036,6 +2037,9 @@ run a virtual machine.
         ;;
       m)
         memory_size="$OPTARG"
+        ;;
+      n)
+        no_default_network=1
         ;;
       t)
         tuntap="$OPTARG"
@@ -2409,10 +2413,12 @@ run a virtual machine.
   done
 
   # 网络参数
-  qemu_args+=(
-    "-netdev" "user,hostfwd=tcp::$ssh_port-:22,id=eth"
-    "-device" "virtio-net-pci,netdev=eth"
-  )
+  if [ "$no_default_network" != "1" ]; then
+    qemu_args+=(
+      "-netdev" "user,hostfwd=tcp::$ssh_port-:22,id=eth"
+      "-device" "virtio-net-pci,netdev=eth"
+    )
+  fi
   if [ "$tuntap" ]; then
     qemu_args+=(
       "-netdev" "tap,id=eth_c,ifname=${tuntap},script=$SHELLDIR/qemu-ifup,downscript=no"
