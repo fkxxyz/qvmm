@@ -1940,6 +1940,72 @@ cmd_mon() {
   fi
 }
 
+cmd_vncp() {
+  # $1 name
+  local name="$1"
+  local addr_port="$2"
+  test "$name"
+  if [ ! "$addr_port" ]; then
+    echo "invalid parameter: " >&2
+    return 1
+  fi
+
+  # 检查 nginx
+  local nginx
+  if ! nginx="$(which nginx 2>/dev/null)"; then
+    if [ -x "/usr/sbin/nginx" ]; then
+      nginx="/usr/sbin/nginx"
+    else
+      which nginx
+    fi
+  fi
+  "$nginx" -v 2>&1 | grep '^nginx version:'
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 虚拟机文件夹
+  local vm_dir="$VM_PATH/vm-$name"
+  if [ ! -d "$vm_dir" ]; then
+    echo "no such virtual machine: $name" >&2
+    return 1
+  fi
+
+  # 生成 nginx 配置
+  local log_level=info
+  local extra
+  if [ -f "/usr/lib/nginx/modules/ngx_stream_module.so" ]; then
+    extra="${extra}load_module /usr/lib/nginx/modules/ngx_stream_module.so;
+"
+fi
+printf '
+%s
+events {
+	worker_connections 768;
+}
+stream {
+	server {
+		listen %s;
+		proxy_pass %s;
+	}
+}
+' "$extra" "$addr_port" "unix:$vm_dir/.vnc" | install -Dm644 /dev/stdin "$vm_dir/nginx_vnc.conf"
+  exec "$nginx" \
+    -g "
+      pid $vm_dir/nginx_vnc.pid;
+      error_log /dev/stdout $log_level;
+      daemon off;
+    " \
+    -c "$vm_dir/nginx_vnc.conf"
+}
+
 cmd_run() {
   local help_msg="Usage: $0 run [options] <name> [kernel argument]
 run a virtual machine.
@@ -2709,6 +2775,8 @@ Commands:
   mon <name>            connect to virtial machine monitor console
   ser <name>            connect to virtial machine serial console
   par <name>            connect to virtial machine parallel console
+
+  vncp <name> <ip>[:port]       proxy vnc socket to a host port
 
   ssh <name>            ssh to a virtial machine shell
   sftp <name>           sftp to box shell

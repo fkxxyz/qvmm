@@ -275,6 +275,18 @@ export SCHEME=~/qvmm/debian/scheme.json
 
 
 
+**远程 vnc**
+
+```shell
+# 将 vnc 端口转发到本机的 3333 端口（依赖本机装有 nginx，前台阻塞，ctrl+c 即可关闭转发）
+./qvmm vncp vm1 0.0.0.0:3333
+
+# 用 realvnc 的 viewer 连接
+vncviewer 0.0.0.0:3333
+```
+
+
+
 **复制文件到虚拟机**
 
 ```shell
