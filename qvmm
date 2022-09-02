@@ -1248,6 +1248,12 @@ cmd_rename() {
     return 1
   fi
 
+  # 检查目标虚拟机是否存在
+  if [ "${vm_status["path-vm-${new_name}"]}" == "1" ]; then
+    echo "can not rename ${name} to ${new_name}, already exists: ${new_name}" >&2
+    return 1
+  fi
+
   # 重命名虚拟机文件夹
   mv "$VM_PATH/vm-$name" "$VM_PATH/vm-$new_name"
 }
