@@ -125,6 +125,15 @@ docker build [context](https://docs.docker.com/engine/reference/commandline/buil
 
 
 
+## config
+
+分区全部已写入完毕，需要做的调整命令，string 类型，可选。支持环境变量，可写任意命令，支持的环境变量
+
+- ROOTFS 已挂载好的根路径
+- VM_PATH 上述 path 字段对应的路径
+
+
+
 ## volume
 
 与主机的共享文件夹列表，object 类型，可选。object 中每一个 key-value 对都对应一个共享文件夹，其意义如下

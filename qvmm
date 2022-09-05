@@ -493,6 +493,8 @@ cmd_build() {
   VM_INSTALLER="$(jq -r '.installer' <<< "$scheme_json")"
   local VM_DOCKER
   VM_DOCKER="$(jq -r '.docker' <<< "$scheme_json")"
+  local VM_CONFIG
+  VM_CONFIG="$(jq -r '.config' <<< "$scheme_json")"
 
   # 读取 volume
   local VM_VOLUME
@@ -809,6 +811,7 @@ cmd_build() {
     fi
     docker container rm "$container"
   fi
+  local installer_str
   if [ "$VM_INSTALLER" != "null" ]; then
     eval installer_str=\"$VM_INSTALLER\"
     echo "install rootfs: $installer_str"
@@ -881,6 +884,13 @@ cmd_build() {
       ssh-keygen -t rsa -f "$VM_PATH/id_rsa" -N ''
     fi
     "$SHELLDIR/sudo.sh" docker_sudo install -Dm644 "$VM_PATH/id_rsa.pub" "${ROOTFS}/root/.ssh/authorized_keys"
+  fi
+
+  # 最终配置
+  if [ "$VM_CONFIG" != "null" ]; then
+    eval installer_str=\"$VM_CONFIG\"
+    echo "configure rootfs: $installer_str"
+    "$SHELLDIR/sudo.sh" docker_sudo bash -c "$installer_str"
   fi
 
   # 清理非系统磁盘对应的挂载点
