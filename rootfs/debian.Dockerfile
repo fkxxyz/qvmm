@@ -1,6 +1,7 @@
 FROM debian:sid-slim
 
-RUN printf 'deb [trusted=yes] http://mirrors.ustc.edu.cn/debian sid main contrib non-free\n' > /etc/apt/sources.list && \
+RUN rm -rf /etc/apt/sources.list.d && \
+    printf 'deb [trusted=yes] http://mirrors.ustc.edu.cn/debian sid main contrib non-free\n' > /etc/apt/sources.list && \
     printf 'APT::Install-Recommends "false";\nAPT::Install-Suggests "false";\n' > /etc/apt/apt.conf.d/no-recommends-suggests && \
     apt-get update && apt-get install -y ca-certificates && apt-get clean && rm -rf /var/lib/apt/lists/* && \
     sed -i 's/http:/https:/g' /etc/apt/sources.list
