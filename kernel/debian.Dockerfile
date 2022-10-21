@@ -1,7 +1,7 @@
 FROM debian:sid-slim
 
 # 源
-RUN printf 'deb [trusted=yes] http://mirrors.cqu.edu.cn/debian sid main contrib non-free\n' > /etc/apt/sources.list && \
+RUN printf 'deb [trusted=yes] http://mirrors.ustc.edu.cn/debian sid main contrib non-free\n' > /etc/apt/sources.list && \
     printf 'APT::Install-Recommends "false";\nAPT::Install-Suggests "false";\n' > /etc/apt/apt.conf.d/no-recommends-suggests && \
     apt-get -o "Acquire::https::Verify-Peer=false" update && \
     apt-get -o "Acquire::https::Verify-Peer=false" install -y ca-certificates && \
