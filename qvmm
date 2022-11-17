@@ -114,12 +114,12 @@ cmd_fsck0() {
   local fs_type="$2"
   case "$fs_type" in
     "ext4")
-      echo "execute: fsck.ext4 $device"
-      fsck.ext4 "$device"
+      echo "execute: fsck -a -T -t ext4 "$device""
+      fsck -a -T -t ext4 "$device" || true
       ;;
     "vfat")
-      echo "execute: fsck.vfat $device"
-      fsck.vfat "$device"
+      echo "execute: fsck -a -T -t vfat "$device""
+      fsck -a -T -t vfat "$device" || true
       ;;
     *)
       echo "Unsupported fs_type: $fs_type" >&2
