@@ -2200,7 +2200,12 @@ run a virtual machine.
   # 确保 nvram 存在
   if [ "$VM_BOOT" == "uefi" ]; then
     if [ ! -f "$vm_dir/nvram.fd" ]; then
-      dd if=/dev/zero of="$vm_dir/nvram.fd" bs=128K count=1
+      local ovmf_var_path=(
+        "/usr/share/ovmf/x64/OVMF_VARS.fd"
+        "/usr/share/OVMF/OVMF_VARS.fd"
+        "/usr/share/ovmf/OVMF_VARS.fd"
+      )
+      install -Dm644 "$ovmf_var_path" "$vm_dir/nvram.fd"
     fi
   fi
 
@@ -2322,11 +2327,7 @@ run a virtual machine.
   qemu_args+=("-name" "${VM_NAME}-${VM_UUID}-vm-${name}")
 
   # 机器选择
-  if [ "$VM_BOOT" == "uefi" ]; then
-    qemu_args+=("-machine" "pc,pflash0=libvirt-pflash0-format,pflash1=libvirt-pflash1-format")
-  else
-    qemu_args+=("-machine" "pc")
-  fi
+  qemu_args+=("-machine" "pc")
 
   # kvm 支持
   qemu_args+=("-accel" "kvm")
@@ -2340,8 +2341,9 @@ run a virtual machine.
   # bios 设置
   if [ "$VM_BOOT" == "uefi" ]; then
     local ovmf_path=(
-      "/usr/share/ovmf/x64/OVMF.fd"
-      "/usr/share/ovmf/OVMF.fd"
+      "/usr/share/ovmf/x64/OVMF_CODE.fd"
+      "/usr/share/OVMF/OVMF_CODE.fd"
+      "/usr/share/ovmf/OVMF_CODE.fd"
     )
     local ovmf valid_ovmf
     for ovmf in "${ovmf_path[@]}"; do
@@ -2355,10 +2357,8 @@ run a virtual machine.
       return 1
     fi
     qemu_args+=(
-      -blockdev "driver=file,filename=$valid_ovmf,node-name=libvirt-pflash0-storage,auto-read-only=true,discard=unmap" \
-      -blockdev "node-name=libvirt-pflash0-format,read-only=true,driver=raw,file=libvirt-pflash0-storage" \
-      -blockdev "driver=file,filename=$vm_dir/nvram.fd,node-name=libvirt-pflash1-storage,auto-read-only=true,discard=unmap" \
-      -blockdev "node-name=libvirt-pflash1-format,read-only=false,driver=raw,file=libvirt-pflash1-storage" \
+      "-drive" "file=$valid_ovmf,format=raw,readonly=on,if=pflash"
+      "-drive" "file=$vm_dir/nvram.fd,format=raw,if=pflash"
     )
   fi
 

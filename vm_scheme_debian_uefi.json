@@ -5,7 +5,7 @@
   "boot": "uefi",
   "bootloader": "grub",
   "kernel": "debian",
-  "path": "$HOME/.cache/qemu-vm-debian-sshd",
+  "path": "$HOME/.cache/qemu-vm-debian-uefi-sshd",
   "docker": {
     "file": "${SHELLDIR}/rootfs/debian.Dockerfile",
     "tag": "debian-sshd:latest"

@@ -1,0 +1,33 @@
+{
+  "name": "archlinux-uefi-sshd",
+  "uuid": "9731bdc0-fb89-4df3-bc18-e83aa1e4efdd",
+  "memory": 1024,
+  "boot": "uefi",
+  "bootloader": "grub",
+  "kernel": "archlinux",
+  "path": "$HOME/.cache/qemu-vm-archlinux-uefi-sshd",
+  "docker": {
+    "file": "${SHELLDIR}/rootfs/archlinux.Dockerfile",
+    "tag": "archlinux-sshd:latest"
+  },
+  "disks": [
+    {
+      "id": "system",
+      "size": "2G",
+      "system": true,
+      "partitions": [
+        {
+          "fs_type": "vfat",
+          "size": "100M",
+          "mount_point": "/boot/ESP"
+        },
+        {
+          "fs_type": "ext4",
+          "size": "full",
+          "mount_point": "/"
+        }
+      ]
+    }
+  ]
+}
+
