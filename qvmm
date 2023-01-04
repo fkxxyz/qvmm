@@ -2205,7 +2205,18 @@ run a virtual machine.
         "/usr/share/OVMF/OVMF_VARS.fd"
         "/usr/share/ovmf/OVMF_VARS.fd"
       )
-      install -Dm644 "$ovmf_var_path" "$vm_dir/nvram.fd"
+      local ovmf_var valid_ovmf_var
+      for ovmf_var in "${ovmf_var_path[@]}"; do
+        if [ -f "$ovmf_var" ]; then
+          valid_ovmf_var="$ovmf_var"
+          break
+        fi
+      done
+      if [ ! "$valid_ovmf_var" ]; then
+        echo "no ovmf var: ${ovmf_var_path[*]}" >&2
+        return 1
+      fi
+      install -Dm644 "$valid_ovmf_var" "$vm_dir/nvram.fd"
     fi
   fi
 
@@ -2353,7 +2364,7 @@ run a virtual machine.
       fi
     done
     if [ ! "$valid_ovmf" ]; then
-      echo "no such firmware: $ovmf" >&2
+      echo "no ovmf: ${ovmf_path[*]}" >&2
       return 1
     fi
     qemu_args+=(
