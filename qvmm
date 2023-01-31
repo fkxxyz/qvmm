@@ -1966,16 +1966,22 @@ cmd_vncp() {
     return 1
   fi
 
-  # 检查 nginx
-  local nginx
-  if ! nginx="$(which nginx 2>/dev/null)"; then
-    if [ -x "/usr/sbin/nginx" ]; then
-      nginx="/usr/sbin/nginx"
-    else
-      which nginx
+  # 检查 ncat
+  local has_ncat
+  if type ncat >/dev/null 2>&1; then
+    has_ncat=1
+  else
+    # 检查 nginx
+    local nginx
+    if ! nginx="$(which nginx 2>/dev/null)"; then
+      if [ -x "/usr/sbin/nginx" ]; then
+        nginx="/usr/sbin/nginx"
+      else
+        which nginx
+      fi
     fi
+    "$nginx" -v 2>&1 | grep '^nginx version:'
   fi
-  "$nginx" -v 2>&1 | grep '^nginx version:'
 
   cmd_check_scheme
 
@@ -1992,6 +1998,12 @@ cmd_vncp() {
   if [ ! -d "$vm_dir" ]; then
     echo "no such virtual machine: $name" >&2
     return 1
+  fi
+
+  # 使用 ncat 代理
+  if [ "$has_ncat" == "1" ]; then
+    ncat -lkv -p "$addr_port" -c "ncat -U '$vm_dir/.vnc'"
+    return
   fi
 
   # 生成 nginx 配置
