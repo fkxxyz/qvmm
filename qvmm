@@ -2707,6 +2707,68 @@ cmd_usb() {
   cmd_usb_$cmd "$@"
 }
 
+cmd_efivar_help() {
+  printf 'Usage: %s efivar COMMAND <name>
+Virtial machine efi variables manager
+
+Commands:
+  list                  list all EFI variables
+  cat                   cat a variable
+  delete                delete a variable
+  put                   put a variable from stdin
+  tidy                  tidy variables
+
+  help
+' "$0"
+}
+
+cmd_efivar() {
+  local cmd="$1"
+  shift 2>/dev/null || true
+  [ "$cmd" == "" ] && cmd=help  # default command
+  [ "$cmd" == "-h" ] || [ "$cmd" == "--help" ] && cmd=help
+  if ! type "cmd_efivar_$cmd" >/dev/null 2>&1; then
+    declare -A cmd_map
+    cmd_map["list"]=1
+    cmd_map["cat"]=1
+    cmd_map["delete"]=1
+    cmd_map["put"]=1
+    cmd_map["tidy"]=1
+    if [ "${cmd_map[$cmd]}" != "1" ]; then
+      cmd_efivar_help
+      return 1
+    fi
+
+    # $1 name
+    local name="$1"
+    test "$name"
+    shift 1
+
+    cmd_check_scheme
+
+    # 加载方案
+    local scheme_json
+    scheme_json="$(cat "$SCHEME")"
+    local VM_PATH
+    eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+
+    # 虚拟机文件夹
+    local vm_dir="$VM_PATH/vm-$name"
+    if [ ! -d "$vm_dir" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    local ovmf_var
+    ovmf_var="$(cmd_ovmf "${ovmf_args[@]}" "OVMF_VARS")"
+    if [ ! -f "$vm_dir/nvram.fd" ]; then
+      install -Dm644 "$ovmf_var" "$vm_dir/nvram.fd"
+    fi
+    "$SHELLDIR/efivar.py" -f "$vm_dir/nvram.fd" "$cmd" "$@"
+    return
+  fi
+  cmd_efivar_$cmd "$@"
+}
+
 cmd_cmdline() {
   # 获取 qemu 的参数
   # $1 name
@@ -2815,21 +2877,9 @@ cmd_check() {
   qemu-img --version
   qemu-system-x86_64 --version
   gzip --version
-  local ovmf_path=(
-    "/usr/share/ovmf/x64/OVMF.fd"
-    "/usr/share/ovmf/OVMF.fd"
-  )
-  local ovmf valid_ovmf
-  for ovmf in "${ovmf_path[@]}"; do
-    if [ -f "$ovmf" ]; then
-      valid_ovmf="$ovmf"
-      break
-    fi
-  done
-  if [ ! "$valid_ovmf" ]; then
-    echo "no such firmware: $ovmf" >&2
-    return 1
-  fi
+  python3 --version
+  printf 'OVMF: '
+  cmd_ovmf OVMF_CODE
   echo "ok"
 }
 
@@ -2875,7 +2925,6 @@ cmd_check_dev() {
   echo "ok"
 }
 
-
 cmd_help(){
   printf 'Usage: %s COMMAND
 Virtial machines manager.
@@ -2908,6 +2957,8 @@ Commands:
   mon <name>            connect to virtial machine monitor console
   ser <name>            connect to virtial machine serial console
   par <name>            connect to virtial machine parallel console
+
+  efivar <command> <name>       efivar manager commands
 
   vncp <name> <ip>[:port]       proxy vnc socket to a host port
 

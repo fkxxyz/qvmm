@@ -295,7 +295,7 @@ def main() -> int:
     parser_list.add_argument('--deleted', '-d', action='store_const', const=True, help='show deleted variables', default=False)
     parser_list.add_argument('--no-header', '-n', action='store_const', const=True, help='no show header', default=False)
 
-    parser_cat = subparsers.add_parser('cat', help='cat a variables')
+    parser_cat = subparsers.add_parser('cat', help='cat a variable')
     parser_cat.add_argument("guid", type=str)
     parser_cat.add_argument("name", type=str)
 
