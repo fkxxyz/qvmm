@@ -1228,6 +1228,29 @@ cmd_create() {
   mkdir "$vm_dir"
 }
 
+cmd_path() {
+  # $1 name
+  local name="$1"
+  test "$name"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+
+  # 虚拟机文件夹
+  local vm_dir="$VM_PATH/vm-$name"
+  if [ ! -d "$vm_dir" ]; then
+    echo "no such virtual machine: $name" >&2
+    return 2
+  fi
+  echo "$vm_dir"
+}
+
 cmd_rename() {
   # $1 name
   # $2 new name
@@ -2868,6 +2891,7 @@ Commands:
   modify <command>      virtual system disks
 
   list                  list all virtial machines
+  path <name>           get data path of the virtial machine
   create <name>         create a new virtial machine
   rename <name> <new name>         rename a virtial machine
   exist <name>          the virtial machine exists
