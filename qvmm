@@ -2034,6 +2034,76 @@ stream {
     -c "$vm_dir/nginx_vnc.conf"
 }
 
+cmd_ovmf() {
+  local help_msg="Usage: $0 ovmf [options] <NAME>
+get ovmf firmware.
+
+supported names:
+  MICROVM
+  OVMF
+  OVMF_CODE
+  OVMF_VAR
+
+supported types:
+  <none>
+  csm
+  secboot
+
+       -4              use 4m OVMF
+       -t <type>       type
+"
+  local OPTARG OPTIND
+  local use_4m ovmf_type
+  while getopts ":t:4h" opt; do
+    case "${opt}" in
+      t)
+        ovmf_type="$OPTARG"
+        ;;
+      4)
+        use_4m=1
+        ;;
+      h)
+        echo "$help_msg" >&2
+        return
+        ;;
+      \?)
+        echo "$help_msg" >&2
+        return 1
+        ;;
+    esac
+  done
+  shift $((OPTIND -1))
+
+  local name="$1"
+  if [ "$ovmf_type" ]; then
+    name="${name}.${ovmf_type}"
+  fi
+  if [ "$use_4m" == "1" ]; then
+    name="${name}.4m"
+  fi
+  name="${name}.fd"
+
+  local ovmf_search_path=(
+    "/usr/share/ovmf/x64"
+    "/usr/share/OVMF"
+    "/usr/share/ovmf"
+  )
+  local path valid_firmware
+  for path in "${ovmf_search_path[@]}"; do
+    if [ -f "$path/$name" ]; then
+      echo "$path/$name"
+      return
+    fi
+  done
+  echo "error: no such firmware: ${name}" >&2
+  echo
+  echo "ovmf search path:"
+  for path in "${ovmf_search_path[@]}"; do
+    echo "  - $path/$name" >&2
+  done >&2
+  return 1
+}
+
 cmd_run() {
   local help_msg="Usage: $0 run [options] <name> [kernel argument]
 run a virtual machine.
@@ -2041,6 +2111,7 @@ run a virtual machine.
        -d <iso file>   boot from CDROM
        -p              print the command line instead of execute qemu
        -f              foreground mode
+       -4              use 4m OVMF (UEFI only)
        -s              redirect console to ttyS0
        -m <size>       memory size
        -n              no default network
@@ -2049,13 +2120,16 @@ run a virtual machine.
 "
   local OPTARG OPTIND
   local serial_tty foreground_mode print_mode iso_file memory_size no_default_network tuntap
-  while getopts ":sfpd:m:nt:h" opt; do
+  while getopts ":sf4pd:m:nt:h" opt; do
     case "${opt}" in
       s)
         serial_tty=1
         ;;
       f)
         foreground_mode=1
+        ;;
+      4)
+        ovmf_4m=1
         ;;
       p)
         print_mode=1
@@ -2212,23 +2286,13 @@ run a virtual machine.
   # 确保 nvram 存在
   if [ "$VM_BOOT" == "uefi" ]; then
     if [ ! -f "$vm_dir/nvram.fd" ]; then
-      local ovmf_var_path=(
-        "/usr/share/ovmf/x64/OVMF_VARS.fd"
-        "/usr/share/OVMF/OVMF_VARS.fd"
-        "/usr/share/ovmf/OVMF_VARS.fd"
-      )
-      local ovmf_var valid_ovmf_var
-      for ovmf_var in "${ovmf_var_path[@]}"; do
-        if [ -f "$ovmf_var" ]; then
-          valid_ovmf_var="$ovmf_var"
-          break
-        fi
-      done
-      if [ ! "$valid_ovmf_var" ]; then
-        echo "no ovmf var: ${ovmf_var_path[*]}" >&2
-        return 1
+      local ovmf_args=()
+      if [ "$ovmf_4m" == "1" ]; then
+        ovmf_args+=("-4")
       fi
-      install -Dm644 "$valid_ovmf_var" "$vm_dir/nvram.fd"
+      local ovmf_var
+      ovmf_var="$(cmd_ovmf "${ovmf_args[@]}" "OVMF_VARS")"
+      install -Dm644 "$ovmf_var" "$vm_dir/nvram.fd"
     fi
   fi
 
@@ -2363,24 +2427,14 @@ run a virtual machine.
 
   # bios 设置
   if [ "$VM_BOOT" == "uefi" ]; then
-    local ovmf_path=(
-      "/usr/share/ovmf/x64/OVMF_CODE.fd"
-      "/usr/share/OVMF/OVMF_CODE.fd"
-      "/usr/share/ovmf/OVMF_CODE.fd"
-    )
-    local ovmf valid_ovmf
-    for ovmf in "${ovmf_path[@]}"; do
-      if [ -f "$ovmf" ]; then
-        valid_ovmf="$ovmf"
-        break
-      fi
-    done
-    if [ ! "$valid_ovmf" ]; then
-      echo "no ovmf: ${ovmf_path[*]}" >&2
-      return 1
+    local ovmf_args=()
+    if [ "$ovmf_4m" == "1" ]; then
+      ovmf_args+=("-4")
     fi
+    local ovmf_code
+    ovmf_code="$(cmd_ovmf "${ovmf_args[@]}" "OVMF_CODE")"
     qemu_args+=(
-      "-drive" "file=$valid_ovmf,format=raw,readonly=on,if=pflash"
+      "-drive" "file=$ovmf_code,format=raw,readonly=on,if=pflash"
       "-drive" "file=$vm_dir/nvram.fd,format=raw,if=pflash"
     )
   fi
