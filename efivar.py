@@ -155,7 +155,12 @@ def command_dump(args) -> int:
     editor = EfiVarEditor()
     data = open(args.file, 'rb').read()
     editor.read(data)
-    data_dumped = editor.dump()
+    editor_new = editor
+    if args.template is not None:
+        editor_new = EfiVarEditor()
+        editor_new.read(open(args.template, 'rb').read())
+        editor_new.vars = editor.vars
+    data_dumped = editor_new.dump()
     sys.stdout.buffer.write(data_dumped)
     return 0
 
@@ -163,6 +168,15 @@ def command_dump(args) -> int:
 def command_check(args) -> int:
     editor = EfiVarEditor()
     data = open(args.file, 'rb').read()
+    if args.quiet:
+        try:
+            editor.read(data)
+            data_dumped = editor.dump()
+        except Exception:
+            return 8
+        if data_dumped != data:
+            return 8
+        return 0
     editor.read(data)
     print("ovmf size:", editor.ovmf_size // 1024, 'kb')
     print("variables count:", len(editor.vars))
@@ -271,7 +285,11 @@ def main() -> int:
     subparsers = parser.add_subparsers(title='commands', dest='command', required=True)
 
     parser_check = subparsers.add_parser('check', help='check variable file')
+    parser_check.add_argument('--quiet', '-q', action='store_const', const=True, help='quiet mode', default=False)
+
     parser_dump = subparsers.add_parser('dump', help='dump variable file')
+    parser_dump.add_argument('--template', '-t', type=str, help='template edk2 ovmf variable file')
+
     parser_list = subparsers.add_parser('list', help='list all EFI variables')
     parser_list.add_argument('--all', '-a', action='store_const', const=True, help='show all variables', default=False)
     parser_list.add_argument('--deleted', '-d', action='store_const', const=True, help='show deleted variables', default=False)

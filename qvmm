@@ -2283,15 +2283,25 @@ run a virtual machine.
   local CUSTOM_TAP_MAC
   source "$vm_dir/config.env"
 
-  # 确保 nvram 存在
+  # 确保 nvram 正确
   if [ "$VM_BOOT" == "uefi" ]; then
-    if [ ! -f "$vm_dir/nvram.fd" ]; then
-      local ovmf_args=()
-      if [ "$ovmf_4m" == "1" ]; then
-        ovmf_args+=("-4")
+    local ovmf_args=()
+    if [ "$ovmf_4m" == "1" ]; then
+      ovmf_args+=("-4")
+    fi
+    local ovmf_var
+    ovmf_var="$(cmd_ovmf "${ovmf_args[@]}" "OVMF_VARS")"
+    nvram_size="$(stat -c '%s' "$ovmf_var")"
+
+    if [ -f "$vm_dir/nvram.fd" ]; then
+      cur_nvram_size="$(stat -c '%s' "$vm_dir/nvram.fd")"
+      if [ "$cur_nvram_size" == "$nvram_size" ]; then
+        "$SHELLDIR/efivar.py" -f "$vm_dir/nvram.fd" check -q
+      else
+        "$SHELLDIR/efivar.py" -f "$vm_dir/nvram.fd" dump -t "$ovmf_var" > "$vm_dir/nvram.fd.tmp"
+        mv "$vm_dir/nvram.fd.tmp" "$vm_dir/nvram.fd"
       fi
-      local ovmf_var
-      ovmf_var="$(cmd_ovmf "${ovmf_args[@]}" "OVMF_VARS")"
+    else
       install -Dm644 "$ovmf_var" "$vm_dir/nvram.fd"
     fi
   fi
