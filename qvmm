@@ -2460,11 +2460,16 @@ run a virtual machine.
       cur_nvram_size="$(stat -c '%s' "$vm_dir/nvram.fd")"
       if [ "$cur_nvram_size" == "$nvram_size" ]; then
         if ! "$SHELLDIR/efivar.py" -f "$vm_dir/nvram.fd" check -q; then
-          echo "invalid nvram.fd: $vm_dir/nvram.fd" >&2
+          echo "error: invalid nvram.fd: $vm_dir/nvram.fd" >&2
+          echo "remove or fix it and try again" >&2
           return 1
         fi
       else
-        "$SHELLDIR/efivar.py" -f "$vm_dir/nvram.fd" dump -t "$ovmf_var" > "$vm_dir/nvram.fd.tmp"
+        if ! "$SHELLDIR/efivar.py" -f "$vm_dir/nvram.fd" dump -t "$ovmf_var" > "$vm_dir/nvram.fd.tmp" 2>/dev/null; then
+          echo "error: invalid nvram.fd: $vm_dir/nvram.fd" >&2
+          echo "remove or fix it and try again" >&2
+          return 1
+        fi
         mv "$vm_dir/nvram.fd.tmp" "$vm_dir/nvram.fd"
       fi
     else
