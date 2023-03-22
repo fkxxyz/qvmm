@@ -2835,9 +2835,9 @@ cmd_usb_help() {
 Virtial machine usb device manager
 
 Commands:
-  list                  list all usb device
-  add                   add a usb device
-  del                   del a usb device
+  list [name]                  list all usb device
+  add [name] [type] [path]     add a usb device
+  del [name] [index]           del a usb device
 
   help
 ' "$0"
