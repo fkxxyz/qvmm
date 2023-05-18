@@ -330,7 +330,8 @@ cmd_modify() {
   done < <(echo "$mount_point_keys" | sort -u)
 
   # 开始调整
-  eval command_str=\"$command\"
+  eval "command_str=\"$command\""
+  # shellcheck disable=SC2154
   echo "modify rootfs: $command_str"
   "$SHELLDIR/sudo.sh" docker_sudo bash -c "$command_str"
 
@@ -430,7 +431,32 @@ cmd_fsck() {
 }
 
 cmd_edit() {
-  # 可交互式编辑分区文件系统
+  # 编辑分区文件系统
+  local help_msg="Usage: $0 run [options] <name> [kernel argument]
+edit a virtual machine's file system.
+
+       -i              interactive mode.
+       -h              help.
+"
+  local OPTARG OPTIND
+  local interactive_mode
+  while getopts ":ih" opt; do
+    case "${opt}" in
+      i)
+        interactive_mode=1
+        ;;
+      h)
+        echo "$help_msg" >&2
+        return
+        ;;
+      \?)
+        echo "$help_msg" >&2
+        return 1
+        ;;
+    esac
+  done
+  shift $((OPTIND -1))
+
   # $1 name
   local name="$1"
   test "$name"
@@ -551,13 +577,23 @@ cmd_edit() {
     "$SHELLDIR/sudo.sh" docker_systemd_run_sudo mount "${mount_points_map[$mount_point]}" "$mount_point"
   done < <(echo "$mount_point_keys" | sort -u)
 
-  (
-    echo "All virtual disks have been successfully mounted."
-    echo "  current directory is the root directory of the virtual machine,"
-    echo "  please execute 'exit' after completing your edits."
-    cd "$ROOTFS"
-    "$SHELL"
-  )
+  if [ "$interactive_mode" == "1" ]; then
+    (
+      echo "All virtual disks have been successfully mounted."
+      echo "  current directory is the root directory of the virtual machine,"
+      echo "  please execute 'exit' after completing your edits."
+      cd "$ROOTFS"
+      "$SHELL"
+    )
+  else
+    # 开始调整
+    local command
+    command="$(cat)"
+    eval "command_str=\"$command\""
+    # shellcheck disable=SC2154
+    echo "edit rootfs: $command_str"
+    "$SHELLDIR/sudo.sh" docker_sudo bash -c "$command_str"
+  fi
 
   # 解绑虚拟磁盘
   echo "umounting ..."
