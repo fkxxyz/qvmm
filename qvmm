@@ -2656,12 +2656,17 @@ run a virtual machine.
     )
   fi
 
+  # 引导信息
+  local device_order_describe=""
+
   # 磁盘配置参数
   local index=0
   if [ "$VM_BOOT" == "kernel" ]; then
     qemu_args+=(
       "-drive" "file=$vm_dir/kernel-modules.ext4.qcow2,format=qcow2,index=0,media=disk"
     )
+    device_order_describe+="$(printf '0:disk')
+"
     kernel_args+=(
       "lib_modules=/dev/sda"
     )
@@ -2672,6 +2677,8 @@ run a virtual machine.
     qemu_args+=(
       "-drive" "file=$vm_dir/disk-${disk_id_list[$i]}.qcow2,format=qcow2,index=${index},media=disk,if=virtio"
     )
+    device_order_describe+="$(printf '%d:disk:%s' "$index" "virtio")
+"
     index=$((index+1))
   done
 
@@ -2728,18 +2735,38 @@ run a virtual machine.
       "-netdev" "user,hostfwd=tcp::$ssh_port-:22,id=eth"
       "-device" "virtio-net-pci,netdev=eth"
     )
+    device_order_describe+="$(printf '%s:netdev' "eth")
+"
   fi
   if [ "$tuntap" ]; then
     qemu_args+=(
       "-netdev" "tap,id=eth_c,ifname=${tuntap},script=$SHELLDIR/qemu-ifup,downscript=no"
       "-device" "virtio-net-pci,netdev=eth_c,mac=$CUSTOM_TAP_MAC"
     )
+    device_order_describe+="$(printf '%s:netdev:%s' "eth_c" "tap")
+"
   fi
   if [ "$VM_BRIDGE" != "null" ]; then
     qemu_args+=(
       "-netdev" "tap,id=eth_tuntap,ifname=${tuntap_name},script=$SHELLDIR/qemu-ifup,downscript=no"
       "-device" "virtio-net-pci,netdev=eth_tuntap"
     )
+    device_order_describe+="$(printf '%s:netdev:%s' "eth_tuntap" "tap")
+"
+  fi
+
+  # 若引导设备有变化，则重置引导顺序
+  if [ "$VM_BOOT" == "uefi" ]; then
+    local old_device_order_md5
+    old_device_order_md5="$(cat "$vm_dir/device-order.md5" 2>/dev/null || true)"
+    local new_device_order_md5
+    new_device_order_md5="$(printf '%s' "$device_order_describe" | md5sum | cut -c-32)"
+    if [ "$old_device_order_md5" != "$new_device_order_md5" ]; then
+      # 重置引导顺序
+      cmd_efivar delete "$name" 8be4df61-93ca-11d2-aa0d-00e098032b8c BootOrder || true
+      printf '%s' "$device_order_describe" > "$vm_dir/device-order.txt"
+      printf '%s' "$new_device_order_md5" > "$vm_dir/device-order.md5"
+    fi
   fi
 
   # 引导参数
