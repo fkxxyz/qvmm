@@ -91,7 +91,12 @@ cmd_install_modules(){
 
   # 复制所有所需模块到目标目录
   for mod in "${!modpaths[@]}"; do
-    install -Dm644 "${modpaths[$mod]}" "${rootfs}${modpaths[$mod]:${#tmp_rootfs}}"
+    if [[ "${modpaths[$mod]}" =~ \.zst$ ]]; then
+       # zst 格式自动解压
+      zstd -cd "${modpaths[$mod]}" | install -Dm644 /dev/stdin "${rootfs}${modpaths[$mod]:${#tmp_rootfs}:$(( ${#modpaths[$mod]} - ${#tmp_rootfs} - 4))}"
+    else
+      install -Dm644 "${modpaths[$mod]}" "${rootfs}${modpaths[$mod]:${#tmp_rootfs}}"
+    fi
   done
 
   rm -rf "$tmp_rootfs"
