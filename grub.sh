@@ -66,7 +66,7 @@ cmd_install_uefi() {
   # 检查 grub 分区
   local m_s="${grub_mountpoint//\//\\\/}"
   local m_device
-  m_device="$(mount | sed -nE "/.* on $m_s /{s/(.*) on $m_s .*/\\1/g;p}")"
+  m_device="$(mount | sed -nE "/.* on $m_s /{s/(.*) on $m_s .*/\\1/g;p}" | tail -1)"
   if [ ! "$m_device" ]; then
     echo "not a block device mount point: $esp" >&2
     return 1

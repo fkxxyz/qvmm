@@ -80,7 +80,7 @@ cmd_boot() {
   # 检查 ESP 分区
   local esp_s="${esp//\//\\\/}"
   local esp_device
-  esp_device="$(mount | sed -nE "/.* on $esp_s /{s/(.*) on $esp_s .*/\\1/g;p}")"
+  esp_device="$(mount | sed -nE "/.* on $esp_s /{s/(.*) on $esp_s .*/\\1/g;p}" | tail -1)"
   if [ ! "$esp_device" ]; then
     echo "not a mount point: $esp" >&2
     return 1
@@ -90,7 +90,7 @@ cmd_boot() {
   echo "$rootfs"
   local rootfs_s="${rootfs//\//\\\/}"
   local rootfs_device
-  rootfs_device="$(mount | sed -nE "/.* on $rootfs_s /{s/(.*) on $rootfs_s .*/\\1/g;p}")"
+  rootfs_device="$(mount | sed -nE "/.* on $rootfs_s /{s/(.*) on $rootfs_s .*/\\1/g;p}" | tail -1)"
   if [ ! "$rootfs_device" ]; then
     echo "not a mount point: $rootfs" >&2
     return 1

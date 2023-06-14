@@ -1016,7 +1016,7 @@ cmd_build() {
     if [ "$VM_BOOTLOADER" != "null" ]; then
       local rootfs_s="${ROOTFS//\//\\\/}"
       local rootfs_device
-      rootfs_device="$(mount | sed -nE "/.* on $rootfs_s /{s/(.*) on $rootfs_s .*/\\1/g;p}")"
+      rootfs_device="$(mount | sed -nE "/.* on $rootfs_s /{s/(.*) on $rootfs_s .*/\\1/g;p}" | tail -1)"
       if [ "$rootfs_device" ]; then
         rootfs_uuid="$(lsblk "${rootfs_device}" -n -o UUID)"
       fi
