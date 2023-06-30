@@ -134,6 +134,12 @@ docker build [context](https://docs.docker.com/engine/reference/commandline/buil
 
 
 
+## virtiofs
+
+与主机的共享文件夹时是否使用 virtiofs 来代替 9pfs，boolean类型，可选，默认为 false。
+
+
+
 ## volume
 
 与主机的共享文件夹列表，object 类型，可选。object 中每一个 key-value 对都对应一个共享文件夹，其意义如下

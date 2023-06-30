@@ -671,6 +671,8 @@ cmd_build() {
   VM_DOCKER="$(jq -r '.docker' <<< "$scheme_json")"
   local VM_CONFIG
   VM_CONFIG="$(jq -r '.config' <<< "$scheme_json")"
+  local VM_VIRTIOFS
+  VM_VIRTIOFS="$(jq -r '.virtiofs' <<< "$scheme_json")"
 
   # 读取 volume
   local VM_VOLUME
@@ -966,9 +968,15 @@ cmd_build() {
     local id
     for ((i = 0; i < ${#VM_VOLUME_SOURCE[@]}; i++)); do
       id="id_$(printf '%s' "${VM_VOLUME_SOURCE[$i]}" | md5sum | cut -c-24)"
+
       # 对 volume 挂载
-      fstab_str="${fstab_str}${id} ${VM_VOLUME_TARGET[$i]} 9p trans=virtio,msize=10485760,access=0 0 0
+      if [ "$VM_VIRTIOFS" == "true" ]; then
+        fstab_str="${fstab_str}${id} ${VM_VOLUME_TARGET[$i]} virtiofs rw 0 0
 "
+      else
+        fstab_str="${fstab_str}${id} ${VM_VOLUME_TARGET[$i]} 9p trans=virtio,msize=10485760,access=0 0 0
+"
+      fi
     done
   fi
 
@@ -2303,6 +2311,22 @@ supported types:
   return 1
 }
 
+cmd_virtiofsd() {
+  local virtiofsd_paths=(
+    "/usr/lib/virtiofsd"
+    "/usr/libexec/virtiofsd"
+    "/usr/bin/virtiofsd"
+  )
+  local virtiofsd_path
+  for virtiofsd_path in "${virtiofsd_paths[@]}"; do
+    if [ -x "$virtiofsd_path" ]; then
+      exec "$virtiofsd_path" "$@"
+    fi
+  done
+
+  exec virtiofsd "$@"
+}
+
 cmd_run() {
   local help_msg="Usage: $0 run [options] <name> [kernel argument]
 run a virtual machine.
@@ -2383,6 +2407,8 @@ run a virtual machine.
   VM_BRIDGE="$(jq -r '.network.name' <<< "$scheme_json")"
   local VM_BOOT
   VM_BOOT="$(jq -r '.boot' <<< "$scheme_json")"
+  local VM_VIRTIOFS
+  VM_VIRTIOFS="$(jq -r '.virtiofs' <<< "$scheme_json")"
 
   if [ ! "$memory_size" ]; then
     memory_size="$VM_MEMORY"
@@ -2714,20 +2740,42 @@ run a virtual machine.
   )
 
   # 主机目录的挂载
-  local id
-  for ((i = 0; i < ${#VM_VOLUME_SOURCE[@]}; i++)); do
-    id="id_$(printf '%s' "${VM_VOLUME_SOURCE[$i]}" | md5sum | cut -c-24)"
-    if [ "${VM_VOLUME_SOURCE[$i]:0:1}" == "/" ]; then
+  if [ "$VM_VIRTIOFS" == "true" ]; then
+    local virtiofsd_pids=()
+    local id
+    for ((i = 0; i < ${#VM_VOLUME_SOURCE[@]}; i++)); do
+      id="id_$(printf '%s' "${VM_VOLUME_SOURCE[$i]}" | md5sum | cut -c-24)"
+      if [ "${VM_VOLUME_SOURCE[$i]:0:1}" == "/" ]; then
+        cmd_virtiofsd "--socket-path=$vm_dir/.virtiofs-$id" "--shared-dir=${VM_VOLUME_SOURCE[$i]}" &> "$vm_dir/.virtiofs-${id}.log" &
+        virtiofsd_pids+=("$!")
+      else
+        mkdir -p "$vm_dir/volume-${VM_VOLUME_SOURCE[$i]}"
+        cmd_virtiofsd "--socket-path=$vm_dir/.virtiofs-$id" "--shared-dir=$vm_dir/volume-${VM_VOLUME_SOURCE[$i]}" &> "$vm_dir/.virtiofs-${id}.log" &
+        virtiofsd_pids+=("$!")
+      fi
       qemu_args+=(
-        "-virtfs" "local,path=${VM_VOLUME_SOURCE[$i]},mount_tag=${id},security_model=none,id=${id}"
+        "-chardev" "socket,id=${id},path=$vm_dir/.virtiofs-$id"
+        "-device" "vhost-user-fs-pci,queue-size=1024,chardev=${id},tag=${id}"
+        "-object" "memory-backend-file,id=mem,size=${memory_size}M,mem-path=/dev/shm,share=on"
+        "-numa" "node,memdev=mem"
       )
-    else
-      mkdir -p "$vm_dir/volume-${VM_VOLUME_SOURCE[$i]}"
-      qemu_args+=(
-        "-virtfs" "local,path=$vm_dir/volume-${VM_VOLUME_SOURCE[$i]},mount_tag=${id},security_model=mapped-xattr,id=${id}"
-      )
-    fi
-  done
+    done
+  else
+    local id
+    for ((i = 0; i < ${#VM_VOLUME_SOURCE[@]}; i++)); do
+      id="id_$(printf '%s' "${VM_VOLUME_SOURCE[$i]}" | md5sum | cut -c-24)"
+      if [ "${VM_VOLUME_SOURCE[$i]:0:1}" == "/" ]; then
+        qemu_args+=(
+          "-virtfs" "local,path=${VM_VOLUME_SOURCE[$i]},mount_tag=${id},security_model=none,id=${id}"
+        )
+      else
+        mkdir -p "$vm_dir/volume-${VM_VOLUME_SOURCE[$i]}"
+        qemu_args+=(
+          "-virtfs" "local,path=$vm_dir/volume-${VM_VOLUME_SOURCE[$i]},mount_tag=${id},security_model=mapped-xattr,id=${id}"
+        )
+      fi
+    done
+  fi
 
   # 网络参数
   if [ "$no_default_network" != "1" ]; then
@@ -2830,6 +2878,15 @@ run a virtual machine.
       if ! wait "$wait_pid"; then
         local exit_code
         exit_code="$(cat "$vm_dir/qemu.exit")"
+
+        if [ "$VM_VIRTIOFS" == "true" ]; then
+          # 杀死所有的 virtiofsd 进程
+          local pid
+          for pid in "${virtiofsd_pids[@]}"; do
+            kill "$pid" || true
+          done
+        fi
+
         return "$exit_code"
       fi
       kill "$qemu_bash_pid"
@@ -3087,6 +3144,7 @@ cmd_check() {
   jq --version
   qemu-img --version
   qemu-system-x86_64 --version
+  cmd_virtiofsd --version
   gzip --version
   python3 --version
   printf 'OVMF: '

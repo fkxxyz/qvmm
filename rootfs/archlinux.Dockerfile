@@ -4,7 +4,7 @@ RUN printf 'Server = https://mirrors.ustc.edu.cn/archlinux/$repo/os/$arch\n' >/e
 RUN pacman -Sy
 
 # 安装基础系统
-RUN pacman -Sy --noconfirm busybox kmod systemd systemd-sysvcompat networkmanager openssh
+RUN pacman -Syu --noconfirm busybox kmod systemd systemd-sysvcompat networkmanager openssh
 
 # 基础配置
 RUN \
