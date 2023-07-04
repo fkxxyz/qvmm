@@ -2880,10 +2880,24 @@ run a virtual machine.
         exit_code="$(cat "$vm_dir/qemu.exit")"
 
         if [ "$VM_VIRTIOFS" == "true" ]; then
-          # 杀死所有的 virtiofsd 进程
-          local pid
-          for pid in "${virtiofsd_pids[@]}"; do
-            kill "$pid" || true
+          # 杀死所有的 virtiofsd 进程并打印日志
+          local virtiofsd_exit_code
+          for ((i = 0; i < ${#VM_VOLUME_SOURCE[@]}; i++)); do
+            kill "${virtiofsd_pids[$i]}" &>/dev/null || true
+            virtiofsd_exit_code=0
+            wait "${virtiofsd_pids[$i]}" || virtiofsd_exit_code="$?"
+            id="id_$(printf '%s' "${VM_VOLUME_SOURCE[$i]}" | md5sum | cut -c-24)"
+            if [ "${VM_VOLUME_SOURCE[$i]:0:1}" == "/" ]; then
+              printf 'exec: %s\nexit code: %d\nlog: ' \
+                "virtiofsd --socket-path=$vm_dir/.virtiofs-$id --shared-dir=${VM_VOLUME_SOURCE[$i]}" \
+                "$virtiofsd_exit_code"
+            else
+              printf 'exec: %s\nexit code: %d\nlog: ' \
+                "virtiofsd --socket-path=$vm_dir/.virtiofs-$id --shared-dir=$vm_dir/volume-${VM_VOLUME_SOURCE[$i]}" \
+                "$virtiofsd_exit_code"
+            fi
+            cat "$vm_dir/.virtiofs-${id}.log"
+            printf '\n'
           done
         fi
 
