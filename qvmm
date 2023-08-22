@@ -3146,6 +3146,40 @@ cmd_stopall() {
   done
 }
 
+cmd_chvt() {
+  # 远程连接虚拟机
+  # $1 name
+  local name="$1"
+  test "$name"
+  local n="$2"
+
+  cmd_check_scheme
+
+  # 加载方案
+  local scheme_json
+  scheme_json="$(cat "$SCHEME")"
+
+  # 获取方案变量
+  local VM_PATH
+  eval "VM_PATH=\"$(jq -r '.path' <<< "$scheme_json")\""
+  local VM_UUID
+  VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
+
+  # 检查是否已经运行
+  get_status "$VM_PATH" "$VM_UUID"
+  if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
+    if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
+      echo "no such virtual machine: $name" >&2
+      return 1
+    fi
+    echo "virtual machine is not running: $name" >&2
+    return 1
+  fi
+
+  # 发送关机信号
+  cmd_mon "$name" sendkey "ctrl-alt-f${n}" 1
+}
+
 cmd_check() {
   type ssh > /dev/null
   docker --version
@@ -3247,8 +3281,9 @@ Commands:
   sftp <name>           sftp to box shell
   ssh_cmd <name>        ssh to execute a command
   ssh_cmd_t <name>      ssh to execute a command with tty
-  stop <name>           ssh to power a virtial machine
-  stopall               ssh to power off all a virtial machine
+  stop <name>           stop a virtial machine
+  stopall               stop all virtial machines
+  chvt <name> <N>       send ctrl-alt-fN to a virtial machine
 
   help
 ' "$0"
