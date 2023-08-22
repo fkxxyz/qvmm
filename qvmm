@@ -2123,9 +2123,10 @@ cmd_par() {
 
 cmd_mon() {
   # $1 name
-  # $2 cmd
+  # $@ cmd
   local name="$1"
-  local cmd="$2"
+  shift || true
+  local cmd=("$@")
   test "$name"
 
   cmd_check_scheme
@@ -2156,8 +2157,8 @@ cmd_mon() {
     return 1
   fi
 
-  if [ "$cmd" ]; then
-    echo "$cmd" | socat - unix-connect:"$vm_dir/.monitor"
+  if [ "${#cmd[@]}" != 0 ]; then
+    echo "${cmd[*]}" | socat - unix-connect:"$vm_dir/.monitor"
   else
     socat -,echo=0,icanon=0 unix-connect:"$vm_dir/.monitor"
   fi
@@ -3116,11 +3117,8 @@ cmd_stop() {
     return 1
   fi
 
-  # 获取到 ssh 端口
-  local ssh_port="${vm_status["port-vm-${name}"]}"
-
-  # 执行连接
-  cmd_call_ssh "$VM_PATH" "$ssh_port" 'poweroff &'
+  # 发送关机信号
+  cmd_mon "$name" 'system_powerdown'
 }
 
 cmd_stopall() {
@@ -3139,12 +3137,11 @@ cmd_stopall() {
   # 获取所有机器状态
   get_status "$VM_PATH" "$VM_UUID"
 
-  # 对所有机器执行 poweroff
+  # 对所有机器发送关机信号
   local ssh_port
   for name in "${vm_list[@]}"; do
     if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
-      ssh_port="${vm_status["port-vm-${name}"]}"
-      cmd_call_ssh "$VM_PATH" "$ssh_port" 'poweroff &'
+      cmd_mon "$name" 'system_powerdown'
     fi
   done
 }
