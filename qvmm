@@ -2666,6 +2666,9 @@ run a virtual machine.
   # 内存设置
   qemu_args+=("-m" "$memory_size")
 
+  # 添加avx支持
+  qemu_args+=("-cpu" "SandyBridge,avx,avx2")
+
   # CPU 设置
   qemu_args+=("-smp" "4,sockets=4,cores=1,threads=1")
 
