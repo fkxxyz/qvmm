@@ -87,6 +87,9 @@ cmd_mkfs() {
   local fs_type="$2"
   local fs_label="$3"
   case "$fs_type" in
+    "raw")
+      wipefs -af "$device" >/dev/null
+      ;;
     "ext4")
       if [ "$fs_label" ]; then
         mkfs.ext4 -F -O ^has_journal -L "$fs_label" "$device" >/dev/null
@@ -315,6 +318,8 @@ cmd_modify() {
 
     # 记录挂载分区
     for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
+      [ "${partition_mount_point_list[$j]}" ] || continue
+      [ "${partition_mount_point_list[$j]}" != "null" ] || continue
       mount_point_keys="${mount_point_keys}${ROOTFS}${partition_mount_point_list[$j]}
 "
       mount_points_map["${ROOTFS}${partition_mount_point_list[$j]}"]="${nbd_device}p$((j+1))"
@@ -562,6 +567,8 @@ edit a virtual machine's file system.
 
     # 记录挂载分区
     for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
+      [ "${partition_mount_point_list[$j]}" ] || continue
+      [ "${partition_mount_point_list[$j]}" != "null" ] || continue
       mount_point_keys="${mount_point_keys}${ROOTFS}${partition_mount_point_list[$j]}
 "
       mount_points_map["${ROOTFS}${partition_mount_point_list[$j]}"]="${nbd_device}p$((j+1))"
@@ -895,6 +902,8 @@ cmd_build() {
 
     # 记录挂载分区
     for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
+      [ "${partition_mount_point_list[$j]}" ] || continue
+      [ "${partition_mount_point_list[$j]}" != "null" ] || continue
       mount_point_keys="${mount_point_keys}${ROOTFS}${partition_mount_point_list[$j]}
 "
       mount_points_map["${ROOTFS}${partition_mount_point_list[$j]}"]="${nbd_device}p$((j+1))"
