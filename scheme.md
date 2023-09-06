@@ -20,6 +20,14 @@
 
 
 
+## tpm
+
+是否启用 tpm 设备，bool 类型，可选。默认为 false。
+
+如果该值为 true，则需要宿主机安装 [swtpm](https://github.com/stefanberger/swtpm)
+
+
+
 ## path
 
 虚拟机磁盘等数据存放的位置，string 类型，必选。支持环境变量

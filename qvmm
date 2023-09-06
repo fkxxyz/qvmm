@@ -2411,6 +2411,8 @@ run a virtual machine.
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
   local VM_MEMORY
   VM_MEMORY="$(jq -r '.memory' <<< "$scheme_json")"
+  local VM_TPM
+  VM_TPM="$(jq -r '.tpm' <<< "$scheme_json")"
   local VM_APPEND
   VM_APPEND="$(jq -r '.append' <<< "$scheme_json")"
   local VM_BRIDGE
@@ -2752,6 +2754,19 @@ run a virtual machine.
     "-parallel" "unix:$vm_dir/.parallel,server,nowait"
   )
 
+  # TPM 设备支持
+  if [ "$VM_TPM" == "true" ]; then
+    mkdir -p "$vm_dir/.swtpm"
+    swtpm --version >/dev/null
+    swtpm socket --tpmstate "dir=$vm_dir/.swtpm" --ctrl "type=unixio,path=$vm_dir/.swtpm/swtpm-sock" --log level=20 --tpm2 &> "$vm_dir/.swtpm.log" &
+    swtpm_pid="$!"
+    qemu_args+=(
+      "-chardev" "socket,id=chr_tpm,path=$vm_dir/.swtpm/swtpm-sock"
+      "-tpmdev" "emulator,id=tpm0,chardev=chr_tpm"
+      "-device" "tpm-tis,tpmdev=tpm0"
+    )
+  fi
+
   # 主机目录的挂载
   if [ "$VM_VIRTIOFS" == "true" ]; then
     local virtiofsd_pids=()
@@ -2891,6 +2906,12 @@ run a virtual machine.
       if ! wait "$wait_pid"; then
         local exit_code
         exit_code="$(cat "$vm_dir/qemu.exit")"
+
+        if [ "$VM_TPM" == "true" ]; then
+          # 杀死 swtpm 进程
+          kill "$swtpm_pid" &>/dev/null || true
+          wait "$swtpm_pid" || true
+        fi
 
         if [ "$VM_VIRTIOFS" == "true" ]; then
           # 杀死所有的 virtiofsd 进程并打印日志
