@@ -421,7 +421,7 @@ cmd_fsck() {
     local elems=()
     while read -r nbd_device fs_type; do
       elems+=("$nbd_device" "$fs_type")
-    done < <(lsblk "${nbd_device_list["$i"]}" -JOb | jq -r '.blockdevices[].children[] | "\(.path) \(.fstype)"')
+    done < <(lsblk "${nbd_device_list["$i"]}" -JOb | jq -r '.blockdevices[].children[] | "\(.path) \(.fstype)"' 2>/dev/null)
     for ((j = 0; j < ${#elems[@]}; j+=2)); do
       "$SHELLDIR/sudo.sh" docker_sudo_it "$0" fsck0 "${elems["$j"]}" "${elems["$((j+1))"]}"
       printf '\n'
