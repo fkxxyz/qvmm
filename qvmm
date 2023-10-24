@@ -1187,9 +1187,11 @@ cmd_call_ssh() {
   shift || true
   local other_args=("$@")
   local ssh_args=()
+  local ssh_suffix_args=()
   if [ "$cmd" ]; then
-    ssh_args+=("-o" "RemoteCommand=${cmd//%/%%}")
+    ssh_suffix_args+=("$cmd")
   fi
+  echo "${ssh_args[@]}"
   ssh_args+=("${other_args[@]}")
   ssh \
       -i "$vm_path/id_rsa" \
@@ -1197,7 +1199,8 @@ cmd_call_ssh() {
       -o UserKnownHostsFile="$vm_path/known_hosts" \
       -p "$ssh_port" \
       "${ssh_args[@]}" \
-      "root@127.0.0.1"
+      "root@127.0.0.1" \
+      "${ssh_suffix_args[@]}"
 }
 
 cmd_ssh() {
