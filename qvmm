@@ -1191,7 +1191,6 @@ cmd_call_ssh() {
   if [ "$cmd" ]; then
     ssh_suffix_args+=("$cmd")
   fi
-  echo "${ssh_args[@]}"
   ssh_args+=("${other_args[@]}")
   ssh \
       -i "$vm_path/id_rsa" \
