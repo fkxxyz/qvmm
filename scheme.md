@@ -162,6 +162,20 @@ docker build [context](https://docs.docker.com/engine/reference/commandline/buil
 
 
 
+## hostfwd
+
+要转发到主机的 [ip:port] 列表，object 类型，可选。object 中每一个 key-value 对应一个要转发的端口，其意义如下。默认值是 {"ssh":":22"}，注意自定义会覆盖该默认值。
+
+### key
+
+名称，string 类型，必选。是 qvmm list 中会显示的名称，以此找到转发到的主机端口号。只能是大小写字母或数字或下划线 '_'
+
+### value
+
+虚拟机内地址 ip:port，string 类型，必选
+
+
+
 ## disks
 
 磁盘列表，array 类型，必选。数组中每个元素都是 object 类型，格式如下

@@ -1135,6 +1135,27 @@ cmd_sudo_ip() {
   docker run -it --rm --init --name root --net=host --privileged --cap-add=all -v /:/opt busybox:latest chroot /opt ip "$@"
 }
 
+parse_hostfwd() {
+  local scheme_json="$1"
+
+  local VM_HOSTFWD
+  VM_HOSTFWD="$(jq -r '.hostfwd' <<< "$scheme_json")"
+  declare -A VM_HOSTFWD_MAP
+  if [ "$VM_HOSTFWD" == "null" ]; then
+    VM_HOSTFWD='{"ssh":":22"}'
+  fi
+  VM_HOSTFWD_NAME=()
+  VM_HOSTFWD_TARGET=()
+  eval "$(jq -r '. | to_entries | map("VM_HOSTFWD_NAME+=(\"\(.key)\") VM_HOSTFWD_TARGET+=(\"\(.value)\")") | .[]' <<< "$VM_HOSTFWD")"
+
+  # 反查端口名称
+  declare -gA port_name_map
+  local i
+  for ((i = 0; i < ${#VM_HOSTFWD_NAME[@]}; i++)); do
+    port_name_map["${VM_HOSTFWD_TARGET[$i]}"]="${VM_HOSTFWD_NAME[$i]}"
+  done
+}
+
 cmd_list() {
   cmd_check_scheme
 
@@ -1149,6 +1170,7 @@ cmd_list() {
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
 
   # 获取状态
+  parse_hostfwd "$scheme_json"
   get_status "$VM_PATH" "$VM_UUID"
 
   # 确保有机器
@@ -1158,7 +1180,7 @@ cmd_list() {
   fi
 
   # 列表
-  printf '%-12s%8s%8s%8s\n' "VM Name" "Status" "Pid" "Port"
+  printf '%-12s%8s%8s%8s\n' "VM Name" "Status" "Pid" "Ports"
   local name status
   for name in "${vm_list[@]}"; do
     if [ "${vm_status["status-vm-${name}"]}" == "1" ]; then
@@ -1166,11 +1188,15 @@ cmd_list() {
     else
       status="stopped"
     fi
-    printf '%-12s%8s%8s%8s\n' \
+    local ports=""
+    for ((i = 0; i < ${#VM_HOSTFWD_NAME[@]}; i++)); do
+      ports="${ports}${VM_HOSTFWD_NAME[$i]}=${vm_status["port-vm-${name}-${VM_HOSTFWD_NAME[$i]}"]} "
+    done
+    printf '%-12s%8s%8s%s\n' \
       "${name}" \
       "${status}" \
       "${vm_status["pid-vm-${name}"]}" \
-      "${vm_status["port-vm-${name}"]}"
+      "   ${ports}"
   done
 }
 
@@ -1203,6 +1229,31 @@ cmd_call_ssh() {
 }
 
 cmd_ssh() {
+  local help_msg="Usage: $0 remove [-f] <name>
+remove a virtual machine.
+
+       -n     port name
+       -h     help.
+"
+  local OPTARG OPTIND
+  local port_name=ssh
+  while getopts ":n:h" opt; do
+    case "${opt}" in
+      n)
+        port_name="$OPTARG"
+        ;;
+      h)
+        echo "$help_msg" >&2
+        return
+        ;;
+      \?)
+        echo "$help_msg" >&2
+        return 1
+        ;;
+    esac
+  done
+  shift $((OPTIND -1))
+
   # 远程连接虚拟机
   # $1 name
   local name="$1"
@@ -1222,6 +1273,7 @@ cmd_ssh() {
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
 
   # 检查是否已经运行
+  parse_hostfwd "$scheme_json"
   get_status "$VM_PATH" "$VM_UUID"
   if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
     if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
@@ -1233,7 +1285,11 @@ cmd_ssh() {
   fi
 
   # 获取到 ssh 端口
-  local ssh_port="${vm_status["port-vm-${name}"]}"
+  local ssh_port="${vm_status["port-vm-${name}-${port_name}"]}"
+  if [ ! "$ssh_port" ]; then
+    echo "no such port: $port_name" >&2
+    return 1
+  fi
 
   # 执行连接
   cmd_call_ssh "$VM_PATH" "$ssh_port" "$@"
@@ -1258,6 +1314,7 @@ cmd_sftp(){
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
 
   # 检查是否已经运行
+  parse_hostfwd "$scheme_json"
   get_status "$VM_PATH" "$VM_UUID"
   if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
     if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
@@ -1269,7 +1326,7 @@ cmd_sftp(){
   fi
 
   # 获取到 ssh 端口
-  local ssh_port="${vm_status["port-vm-${name}"]}"
+  local ssh_port="${vm_status["port-vm-${name}-ssh"]}"
 
   # 调用 sftp
   sftp \
@@ -1301,6 +1358,7 @@ cmd_scp(){
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
 
   # 检查是否已经运行
+  parse_hostfwd "$scheme_json"
   get_status "$VM_PATH" "$VM_UUID"
   if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
     if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
@@ -1312,7 +1370,7 @@ cmd_scp(){
   fi
 
   # 获取到 ssh 端口
-  local ssh_port="${vm_status["port-vm-${name}"]}"
+  local ssh_port="${vm_status["port-vm-${name}-ssh"]}"
 
   # 调用 scp
   scp \
@@ -1345,6 +1403,7 @@ cmd_ssh_cmd() {
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
 
   # 检查是否已经运行
+  parse_hostfwd "$scheme_json"
   get_status "$VM_PATH" "$VM_UUID"
   if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
     if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
@@ -1356,7 +1415,7 @@ cmd_ssh_cmd() {
   fi
 
   # 获取到 ssh 端口
-  local ssh_port="${vm_status["port-vm-${name}"]}"
+  local ssh_port="${vm_status["port-vm-${name}-ssh"]}"
 
   # 执行命令
   cmd_call_ssh "$VM_PATH" "$ssh_port" "$cmd"
@@ -1383,6 +1442,7 @@ cmd_ssh_cmd_t() {
   VM_UUID="$(jq -r '.uuid' <<< "$scheme_json")"
 
   # 检查是否已经运行
+  parse_hostfwd "$scheme_json"
   get_status "$VM_PATH" "$VM_UUID"
   if [ "${vm_status["status-vm-${name}"]}" != "1" ]; then
     if [ "${vm_status["path-vm-${name}"]}" != "1" ]; then
@@ -1394,7 +1454,7 @@ cmd_ssh_cmd_t() {
   fi
 
   # 获取到 ssh 端口
-  local ssh_port="${vm_status["port-vm-${name}"]}"
+  local ssh_port="${vm_status["port-vm-${name}-ssh"]}"
 
   # 执行命令
   cmd_call_ssh "$VM_PATH" "$ssh_port" "$cmd" -tt -q
@@ -1822,16 +1882,34 @@ remove a virtual machine.
   "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
 }
 
-cmd_get_free_port(){
+cmd_get_free_port_n(){
   # $1 最小端口
-  local port="$1"
-  port="${port:-8192}"
-  local ports
-  ports="$(cut -c 16-19 /proc/net/tcp)"
-  while echo "$ports" | grep -q "$(printf '%.4X' "$port")"; do
-    port=$((port+1))
+  local min_port="$1"
+  min_port="${min_port:-8192}"
+  local n="$2"
+  n="${n:-1}"
+
+  # 获取到目前所有已被占用的端口
+  declare -A occupied_ports
+  while read -r port; do
+    port="$(printf '%d' "0x${port}")"
+    occupied_ports["$port"]="1"
+  done < <(cut -c 16-19 /proc/net/tcp | sed -e '1d')
+
+  # 得到没被占用的n个端口
+  local free_ports=()
+  local i=0
+  port="$min_port"
+  while [ "$i" -lt "$n" ]; do
+    if [ ! "${occupied_ports[$port]}" ]; then
+      free_ports+=("$port")
+      i=$((i + 1))
+    fi
+    port=$((port + 1))
   done
-  echo $port
+
+  # 输出
+  printf '%s\n' "${free_ports[@]}"
 }
 
 get_status() {
@@ -1848,17 +1926,24 @@ get_status() {
   #   path-vm-xxx: 路径状态，0 不存在，1 存在
   #   status-vm-xxx: 运行状态，0 未运行，1 正在运行
   #   pid-vm-xxx: 运行状态，0 未运行，其它 进程的pid
-  #   port-vm-xxx: ssh端口号，0 未运行，其它 ssh的端口号
-  local line name pid port
+  #   port-vm-xxx-xxx: 所有已转发的端口号，0 未运行，其它 所有已转发的端口号
+  local line name pid local_port target port_name
+
+  [[ -v port_name_map ]] || declare -gA port_name_map
 
   # 获取所有已运行的
   while IFS='' read -r line; do
     name="$(sed -E "s/.*${vm_uuid}-vm-([^[:space:]]+) .*/\1/g" <<< "$line")"
     pid="$(cut -d' ' -f1 <<< "$line")"
-    port="$(sed -nE '/user,hostfwd=tcp::.*:22/{s/.*,hostfwd=tcp::([[:digit:]]+)-:22[^[:digit:]].*/\1/g;p}' <<< "$line")"
+    while read -r line1; do
+      read -r local_port target < <(sed -E 's/hostfwd=tcp:127.0.0.1:([^,]*)-([^,]*),/\1 \2/g' <<< "$line1")
+      port_name="${port_name_map["$target"]}"
+      if [ "$port_name" ]; then
+        vm_status["port-vm-${name}-${port_name}"]="$local_port"
+      fi
+    done < <(grep -o 'hostfwd=[^,]*,' <<< "$line")
     vm_status["status-vm-${name}"]=1
     vm_status["pid-vm-${name}"]="$pid"
-    vm_status["port-vm-${name}"]="$port"
     vm_list+=("$name")
   done < <(pgrep -fa "$vm_uuid")
 
@@ -2461,9 +2546,10 @@ run a virtual machine.
   local VM_VOLUME
   VM_VOLUME="$(jq -r '.volume' <<< "$scheme_json")"
   declare -A VM_VOLUME_MAP
-  if [ "$VM_VOLUME" != "null" ]; then
-    eval "$(jq -r '.volume | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$scheme_json")"
+  if [ "$VM_VOLUME" == "null" ]; then
+    VM_VOLUME="$(jq -n )"
   fi
+  eval "$(jq -r '. | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$VM_VOLUME")"
   local VM_VOLUME_SOURCE VM_VOLUME_TARGET
   VM_VOLUME_SOURCE=()
   VM_VOLUME_TARGET=()
@@ -2472,6 +2558,9 @@ run a virtual machine.
     VM_VOLUME_SOURCE+=("$source")
     VM_VOLUME_TARGET+=("${VM_VOLUME_MAP["$source"]}")
   done
+
+  # 读取 hostfwd
+  parse_hostfwd "$scheme_json"
 
   # 检查是否已运行
   get_status "$VM_PATH" "$VM_UUID"
@@ -2657,13 +2746,6 @@ run a virtual machine.
     kernel_args+=("$kernel_argument")
   fi
 
-  # 获取和储存转发用的空闲端口
-  local ssh_port
-  ssh_port="$(cmd_get_free_port 12282)"
-  if [ ! "$ssh_port" ]; then
-    return 1
-  fi
-
   # qemu 参数
   local qemu_args=()
 
@@ -2809,8 +2891,17 @@ run a virtual machine.
 
   # 网络参数
   if [ "$no_default_network" != "1" ]; then
+    # 端口转发
+    local hostfwd_args=""
+    local free_ports
+    # shellcheck disable=SC2207
+    free_ports=($(cmd_get_free_port_n 12282 "${#VM_HOSTFWD_NAME[@]}"))
+    for ((i = 0; i < ${#VM_HOSTFWD_NAME[@]}; i++)); do
+      hostfwd_args+=",hostfwd=tcp:127.0.0.1:${free_ports[$i]}-${VM_HOSTFWD_TARGET[$i]}"
+    done
+
     qemu_args+=(
-      "-netdev" "user,hostfwd=tcp::$ssh_port-:22,id=eth"
+      "-netdev" "user${hostfwd_args},id=eth"
       "-device" "virtio-net-pci,netdev=eth"
     )
     device_order_describe+="$(printf '%s:netdev' "eth")
