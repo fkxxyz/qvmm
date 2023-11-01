@@ -685,9 +685,10 @@ cmd_build() {
   local VM_VOLUME
   VM_VOLUME="$(jq -r '.volume' <<< "$scheme_json")"
   declare -A VM_VOLUME_MAP
-  if [ "$VM_VOLUME" != "null" ]; then
-    eval "$(jq -r '.volume | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$scheme_json")"
+  if [ "$VM_VOLUME" == "null" ]; then
+    VM_VOLUME="{}"
   fi
+  eval "$(jq -r '. | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$VM_VOLUME")"
   local VM_VOLUME_SOURCE VM_VOLUME_TARGET
   VM_VOLUME_SOURCE=()
   VM_VOLUME_TARGET=()
@@ -2547,7 +2548,7 @@ run a virtual machine.
   VM_VOLUME="$(jq -r '.volume' <<< "$scheme_json")"
   declare -A VM_VOLUME_MAP
   if [ "$VM_VOLUME" == "null" ]; then
-    VM_VOLUME="$(jq -n )"
+    VM_VOLUME="{}"
   fi
   eval "$(jq -r '. | to_entries | map("VM_VOLUME_MAP[\"\(.key)\"]=\"\(.value)\"") | .[]' <<< "$VM_VOLUME")"
   local VM_VOLUME_SOURCE VM_VOLUME_TARGET
