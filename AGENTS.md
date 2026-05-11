@@ -56,6 +56,18 @@ When modifying scheme behavior, note these implementation couplings:
   - `./qvmm run -p <vm>`: print the exact QEMU command line.
   - `./qvmm cmdline <vm>`: show the cmdline of a running VM (from `/proc/<pid>/cmdline`).
   - `./qvmm run -f <vm>`: foreground mode (useful for boot/kernel/systemd issues).
+- First-choice workflow for boot/SSH issues (especially in non-interactive environments):
+  1. `./qvmm run -p <vm>`: print the exact QEMU command line and confirm `-append`, disks, and hostfwd.
+  2. Prefer serial-first debugging, but **use a real TTY**. If you don't have one, start a detached `tmux` session and run serial mode there (this is the preferred approach):
+     - `tmux new -d -s qvmm-debug "SCHEME=... ./qvmm run -s <vm>"`
+     - `tmux capture-pane -pt qvmm-debug -S -200` to grab logs
+     - `tmux send-keys -t qvmm-debug "<cmd>" Enter` to interact
+  3. Only after serial logs point to a concrete root cause should you change the scheme/Dockerfile and rebuild.
+- Console routing gotchas (important when using `-s`):
+  - `./qvmm ser <vm>` attaches to the VM directory socket `vm-*/.serial` and expects a real TTY; in non-interactive environments it may fail (e.g. `tcgetattr ... Inappropriate ioctl for device`). Prefer a real terminal / `tmux` for interactive debugging.
+  - When `console=ttyS0` is enabled, the active Linux console may show up in the `./qvmm run -s <vm>` pane (QEMU stdio-backed serial) rather than via `vm-*/.serial`. If `ser` is blank but `run -s` shows logs, treat the `run` pane as the interactive console.
+  - If systemd blocks on mounts/devices, it often times out into emergency mode; avoid killing the VM too early—use the emergency shell to inspect `/etc/fstab`, `lsblk/blkid`, and `journalctl -xb`.
+  - If you must inspect `.serial`/`.monitor` sockets directly (e.g. via `socat`), treat it as a fallback when TTY/tmux is unavailable.
 - When `run` fails in background mode, check:
   - `vm-*/qemu.log` and `vm-*/qemu.exit`.
   - For virtiofs: `vm-*/.virtiofs-<id>.log` printed on failure with exit code.

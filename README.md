@@ -327,4 +327,18 @@ qemu 前台执行（方便测试引导问题、内核问题、systemd 某个服�
 ./qvmm run -f vm1
 ```
 
+**串口调试（SSH 连不上时优先）**
+
+当 ssh 无法连接且你又不方便用图形界面时，推荐优先把控制台重定向到串口并读取串口输出：
+
+```shell
+export SCHEME=~/qvmm/debian/scheme.json
+
+# 不修改 scheme，强制 console=ttyS0
+./qvmm run -s vm1
+
+# 读取串口输出，判断卡在 initramfs / systemd / 网络 / sshd
+./qvmm ser vm1
+```
+
 详见 ./qvmm run -h

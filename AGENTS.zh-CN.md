@@ -56,6 +56,18 @@ qvmm 是一个基于 Bash 的 QEMU 封装器：它将 Dockerfile（或安装脚�
   - `./qvmm run -p <vm>`: 打印精确的 QEMU 命令行。
   - `./qvmm cmdline <vm>`: 显示正在运行的 VM 的 cmdline（来自 `/proc/<pid>/cmdline`）。
   - `./qvmm run -f <vm>`: 前台模式（对 boot/kernel/systemd 问题很有用）。
+- 启动/SSH 问题的首选工作流（尤其是在非交互环境中）：
+  1. `./qvmm run -p <vm>`：先打印 QEMU 实际命令行，确认 `-append`、磁盘与 hostfwd 是否正确。
+  2. 串口优先（serial-first），但**务必使用真实 TTY**。如果你手头没有真实 TTY，优先启动一个 detached 的 `tmux` 会话并在其中运行串口模式（这是推荐做法）：
+     - `tmux new -d -s qvmm-debug "SCHEME=... ./qvmm run -s <vm>"`
+     - `tmux capture-pane -pt qvmm-debug -S -200` 抓取日志
+     - `tmux send-keys -t qvmm-debug "<cmd>" Enter` 进行交互
+  3. 只有当串口日志指向明确根因后，再去改 scheme/Dockerfile 并 rebuild。
+- 控制台路由易踩坑（使用 `-s` 时尤其重要）：
+  - `./qvmm ser <vm>` 会连接 VM 目录下的 `vm-*/.serial` socket，并且依赖真实 TTY；在非交互环境中可能失败（例如 `tcgetattr ... Inappropriate ioctl for device`）。交互式调试优先使用真实终端 / `tmux`。
+  - 当启用 `console=ttyS0` 时，Linux 的“活动控制台”可能显示在 `./qvmm run -s <vm>` 的 pane（QEMU stdio-backed serial）里，而不是通过 `vm-*/.serial`。如果 `ser` 为空但 `run -s` 有日志，请把 `run` pane 当作交互控制台。
+  - 如果 systemd 卡在挂载/设备等待上，通常会在超时后进入 emergency mode；不要过早 kill VM——在 emergency shell 中检查 `/etc/fstab`、`lsblk/blkid`、`journalctl -xb`。
+  - 如果你不得不直接检查 `.serial`/`.monitor` socket（例如用 `socat`），请把它当作在缺少 TTY/tmux 时的 fallback。
 - 当 `run` 在后台模式失败时，检查：
   - `vm-*/qemu.log` 和 `vm-*/qemu.exit`。
   - 对 virtiofs：失败时会打印 `vm-*/.virtiofs-<id>.log` 以及退出码。
