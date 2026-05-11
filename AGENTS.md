@@ -11,13 +11,13 @@ qvmm is a Bash-based wrapper around QEMU that turns a Dockerfile (or an installe
 - `src/qvmm/main.sh`: Stage 2 internal entrypoint (dispatch + module loading).
 - `src/qvmm/legacy/`: legacy monolith kept for compatibility during extraction.
 - `docs/scheme.md`: authoritative documentation of the scheme JSON fields.
-- `boot.sh`, `kernel_fetcher.sh`, `initramfs.sh`: kernel + initramfs build pipeline (Docker-based).
+- `libexec/qvmm/boot.sh`, `libexec/qvmm/kernel_fetcher.sh`, `libexec/qvmm/initramfs.sh`: kernel + initramfs build pipeline (Docker-based).
 
 ## Project Reality (Non-obvious Constraints)
 
-- **Do not run `./qvmm` as root.** The script rejects root execution for almost all commands (only `mkfs` and `fsck0` are allowed). Privileged operations are routed through `sudo.sh`.
+- **Do not run `./qvmm` as root.** The script rejects root execution for almost all commands (only `mkfs` and `fsck0` are allowed). Privileged operations are routed through `libexec/qvmm/sudo.sh`.
 - **`SCHEME` is required for almost everything.** Many commands fail early if `$SCHEME` is unset or the file does not exist.
-- qvmm relies on **Docker + privileged helpers** (via `sudo.sh`) to perform host-side mounting, `qemu-nbd`, `modprobe nbd`, etc. Expect failures if Docker cannot run privileged containers.
+- qvmm relies on **Docker + privileged helpers** (via `libexec/qvmm/sudo.sh`) to perform host-side mounting, `qemu-nbd`, `modprobe nbd`, etc. Expect failures if Docker cannot run privileged containers.
 
 ## Repo Layout (High-signal)
 
@@ -74,5 +74,5 @@ When modifying scheme behavior, note these implementation couplings:
 ## Making Changes Safely (For Agents)
 
 - Keep changes localized to the relevant command function in `qvmm` (e.g. `cmd_build`, `cmd_run`, `parse_hostfwd`).
-- For disk/mount logic, understand `safe_nbd_device_mounter.sh` and the “disconnect_all then connect” pattern; changes here can cause device leaks.
+- For disk/mount logic, understand `libexec/qvmm/safe_nbd_device_mounter.sh` and the “disconnect_all then connect” pattern; changes here can cause device leaks.
 - If you change scheme semantics, update `scheme.md` accordingly (it is the user-facing contract).

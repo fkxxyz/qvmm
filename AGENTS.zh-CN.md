@@ -11,13 +11,13 @@ qvmm 是一个基于 Bash 的 QEMU 封装器：它将 Dockerfile（或安装脚�
 - `src/qvmm/main.sh`: Stage 2 内部入口（dispatch + 模块加载）。
 - `src/qvmm/legacy/`: 为兼容保留的 legacy monolith（用于渐进抽取）。
 - `docs/scheme.md`: scheme JSON 字段的权威文档。
-- `boot.sh`, `kernel_fetcher.sh`, `initramfs.sh`: 内核 + initramfs 构建流水线（基于 Docker）。
+- `libexec/qvmm/boot.sh`, `libexec/qvmm/kernel_fetcher.sh`, `libexec/qvmm/initramfs.sh`: 内核 + initramfs 构建流水线（基于 Docker）。
 
 ## 项目现实情况（不明显的约束）
 
-- **不要以 root 身份运行 `./qvmm`。** 该脚本会拒绝以 root 执行几乎所有命令（只允许 `mkfs` 和 `fsck0`）。需要特权的操作会通过 `sudo.sh` 转发。
+- **不要以 root 身份运行 `./qvmm`。** 该脚本会拒绝以 root 执行几乎所有命令（只允许 `mkfs` 和 `fsck0`）。需要特权的操作会通过 `libexec/qvmm/sudo.sh` 转发。
 - **几乎所有操作都需要 `SCHEME`。** 如果 `$SCHEME` 未设置或文件不存在，许多命令会在早期直接失败。
-- qvmm 依赖 **Docker + 特权辅助工具**（通过 `sudo.sh`）来执行主机侧挂载、`qemu-nbd`、`modprobe nbd` 等操作。如果 Docker 无法运行特权容器，预计会失败。
+- qvmm 依赖 **Docker + 特权辅助工具**（通过 `libexec/qvmm/sudo.sh`）来执行主机侧挂载、`qemu-nbd`、`modprobe nbd` 等操作。如果 Docker 无法运行特权容器，预计会失败。
 
 ## 仓库结构（高信号）
 
@@ -74,5 +74,5 @@ qvmm 是一个基于 Bash 的 QEMU 封装器：它将 Dockerfile（或安装脚�
 ## 安全地修改（给 Agents）
 
 - 将改动尽量局部化到 `qvmm` 中对应的命令函数（例如 `cmd_build`, `cmd_run`, `parse_hostfwd`）。
-- 对于磁盘/挂载逻辑，理解 `safe_nbd_device_mounter.sh` 以及“disconnect_all 然后 connect”的模式；这里的改动可能导致设备泄漏。
+- 对于磁盘/挂载逻辑，理解 `libexec/qvmm/safe_nbd_device_mounter.sh` 以及“disconnect_all 然后 connect”的模式；这里的改动可能导致设备泄漏。
 - 如果你更改了 scheme 语义，请同步更新 `scheme.md`（它是面向用户的契约）。
