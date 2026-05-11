@@ -34,7 +34,7 @@ menuentry '%s' {
 }
 
 cmd_gen_config() {
-  cat "$SHELLDIR/grub.cfg"
+  cat "$SHELLDIR/assets/grub/grub.cfg"
   print_grub_menuentry "$@"
 }
 
@@ -277,5 +277,4 @@ main(){
 }
 
 main "$@"
-
 

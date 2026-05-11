@@ -23,7 +23,7 @@ cmd_build() {
   [ "$dest_initramfs" ] || return 1
   [ "$modules" ] || return 1
   shift 5
-  if [ ! -f "${SHELLDIR}/boot/${config_id}.sh" ]; then
+  if [ ! -f "${SHELLDIR}/assets/boot/${config_id}.sh" ]; then
     echo "Unsupported kernel: $id" >&2
     return 1
   fi
@@ -31,7 +31,7 @@ cmd_build() {
   # 读取配置
   local boot_modules
   local boot_init
-  source "$SHELLDIR/boot/${config_id}.sh"
+  source "$SHELLDIR/assets/boot/${config_id}.sh"
 
   # 拉取内核
   "$SHELLDIR/kernel_fetcher.sh" fetch "$kernel_id" "$dest_kernel" "$modules" "$@"
@@ -214,4 +214,3 @@ main(){
 }
 
 main "$@"
-

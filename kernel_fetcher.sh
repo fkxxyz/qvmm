@@ -7,7 +7,7 @@ SHELLDIR="$(dirname "$(readlink -f "$0")")"
 cmd_list() {
   # 列出所有支持的内核 id
   # shellcheck disable=SC2012
-  ls -1 "$SHELLDIR/kernel" | sed -nE '/.+\.Dockerfile/{s/(.+)\.Dockerfile/\1/g;p}'
+  ls -1 "$SHELLDIR/assets/kernel" | sed -nE '/.+\.Dockerfile/{s/(.+)\.Dockerfile/\1/g;p}'
 }
 
 cmd_image() {
@@ -17,12 +17,12 @@ cmd_image() {
   local id="$1"
   [ "$id" ] || return 1
   shift 1
-  if [ ! -f "${SHELLDIR}/kernel/${id}.Dockerfile" ]; then
+  if [ ! -f "${SHELLDIR}/assets/kernel/${id}.Dockerfile" ]; then
     echo "Unsupported kernel: $id" >&2
     return 1
   fi
   local kernel_image_tag="qemu-kernel/$id:latest"
-  docker image build -t "$kernel_image_tag" "$@" - < "${SHELLDIR}/kernel/${id}.Dockerfile"
+  docker image build -t "$kernel_image_tag" "$@" - < "${SHELLDIR}/assets/kernel/${id}.Dockerfile"
 }
 
 cmd_fetch() {
@@ -147,4 +147,3 @@ main(){
 }
 
 main "$@"
-

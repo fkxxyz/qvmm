@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-SCHEME_FILE="${BATS_TEST_DIRNAME}/../../vm_scheme_it_alpine.json"
+SCHEME_FILE="${BATS_TEST_DIRNAME}/../../examples/schemes/vm_scheme_it_alpine.json"
 
 setup() {
   export SCHEME="$SCHEME_FILE"
@@ -12,6 +12,9 @@ setup() {
 
   # Ensure dependencies are present (fast sanity check).
   ./qvmm check >/dev/null
+
+  # Ensure no stale VMs from previous runs are still running.
+  ./qvmm killall -9 >/dev/null 2>&1 || true
 
   # qvmm uses socat for monitor/serial connections (even if this test doesn't).
   command -v socat >/dev/null 2>&1
