@@ -2656,6 +2656,12 @@ run a virtual machine.
     kernel_args+=("console=ttyS0")
   fi
 
+  # scheme 自定义 append（用于追加内核 cmdline 参数）
+  # 注意：VM_APPEND 可能为 "null"（未设置）
+  if [ -n "$VM_APPEND" ] && [ "$VM_APPEND" != "null" ]; then
+    kernel_args+=("$VM_APPEND")
+  fi
+
   # 自定义内核参数
   if [ "$kernel_argument" ]; then
     kernel_args+=("$kernel_argument")
