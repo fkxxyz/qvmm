@@ -7,8 +7,25 @@ SCHEME_FILE="${BATS_TEST_DIRNAME}/../../examples/schemes/vm_scheme_it_alpine.jso
 setup() {
   export SCHEME="$SCHEME_FILE"
 
+  # Ensure no stale VMs from previous runs remain for this scheme path.
+  # The scheme uses ${SHELLDIR} in its .path, so we need eval expansion.
+  # IMPORTANT: In this bats file, ${SHELLDIR} would otherwise expand to the
+  # directory of the bats binary. We must set it to the repo root.
+  SHELLDIR="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
+  scheme_json="$(cat "$SCHEME")"
+  vm_path_raw="$(jq -r '.path' <<< "$scheme_json")"
+  eval "vm_path=\"$vm_path_raw\""
+  rm -rf "$vm_path"/vm-it-* >/dev/null 2>&1 || true
+
   # Unique VM name per test run to avoid collisions.
-  VM_NAME="it-$RANDOM-$RANDOM"
+  # Also, in case a previous run crashed before teardown, retry until the
+  # generated name is not already present.
+  for _ in {1..20}; do
+    VM_NAME="it-$RANDOM-$RANDOM"
+    if [ "$(./qvmm exist "$VM_NAME" 2>/dev/null || echo 0)" = "0" ]; then
+      break
+    fi
+  done
 
   # Ensure dependencies are present (fast sanity check).
   ./qvmm check >/dev/null
