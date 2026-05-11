@@ -84,7 +84,7 @@ cmd_install_busybox(){
   [ "$bin" ] || return 1
 
   # 确保 busybox 镜像存在
-  local busybox_tag="busybox:latest"
+  local busybox_tag="busybox:musl"
   if ! docker image inspect "$busybox_tag" >/dev/null 2>&1; then
     docker pull "$busybox_tag"
   fi

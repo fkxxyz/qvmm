@@ -699,11 +699,12 @@ cmd_build() {
   done
 
   # 提前 docker build
-  local VM_DOCKER_FILE VM_DOCKER_TAG VM_DOCKER_CONTEXT
+  local VM_DOCKER_FILE VM_DOCKER_TAG VM_DOCKER_CONTEXT VM_DOCKER_USE_TAG
   if [ "$VM_DOCKER" != "null" ]; then
     eval "VM_DOCKER_FILE=\"$(jq -r '.docker.file' <<< "$scheme_json")\""
     VM_DOCKER_TAG="$(jq -r '.docker.tag' <<< "$scheme_json")"
     eval "VM_DOCKER_CONTEXT=\"$(jq -r '.docker.context' <<< "$scheme_json")\""
+    eval "VM_DOCKER_USE_TAG=\"$(jq -r '.docker.use_tag' <<< "$scheme_json")\""
 
     # 确定 tag
     local docker_build_args=()
@@ -717,13 +718,16 @@ cmd_build() {
     local stdin_file=
     if [ "$VM_DOCKER_CONTEXT" == "null" ]; then
       if [ "$VM_DOCKER_FILE" == "null" ]; then
-        echo "both .docker.file and .docker.context is not specified in scheme" >&2
-        return 1
+        if [ "$VM_DOCKER_USE_TAG" != "true" ]; then
+          echo "both .docker.file and .docker.context is not specified in scheme" >&2
+          return 1
+        fi
+      else
+        if [ "$VM_DOCKER_FILE" != "-" ]; then
+          stdin_file="$VM_DOCKER_FILE"
+        fi
+        docker_build_args+=("-")
       fi
-      if [ "$VM_DOCKER_FILE" != "-" ]; then
-        stdin_file="$VM_DOCKER_FILE"
-      fi
-      docker_build_args+=("-")
     else
       if [ "$VM_DOCKER_FILE" != "null" ]; then
         docker_build_args+=("-f" "$VM_DOCKER_FILE")
@@ -732,10 +736,12 @@ cmd_build() {
     fi
 
     # 开始构建
-    if [ "$stdin_file" ]; then
-      docker image build "${docker_build_args[@]}" < "$stdin_file"
-    else
-      docker image build "${docker_build_args[@]}"
+    if [ "$VM_DOCKER_USE_TAG" != "true" ] || ! docker image inspect "$VM_DOCKER_TAG" > /dev/null; then
+      if [ "$stdin_file" ]; then
+        docker image build "${docker_build_args[@]}" < "$stdin_file"
+      else
+        docker image build "${docker_build_args[@]}"
+      fi
     fi
   fi
 
@@ -991,6 +997,7 @@ cmd_build() {
   fi
 
   # 安装 rootfs
+  QVMM_PATH="$SHELLDIR"
   if [ "$VM_DOCKER" != "null" ]; then
     # 从镜像中复制出所有文件
     local container
@@ -1023,7 +1030,7 @@ cmd_build() {
 
   # 安装引导
   if [ "$VM_BOOT" != "kernel" ]; then
-    if [ "$VM_KERNEL" != "null" ]; then
+    if [ "$VM_KERNEL" != "null" ] && [ "$VM_KERNEL" != "rootfs" ]; then
       # 安装内核、内核模块
       "$SHELLDIR/sudo.sh" docker_sudo rm -rf "${ROOTFS}/lib/modules"
       "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/boot.sh" build "$VM_KERNEL" qemu "${ROOTFS}/boot/vmlinuz" "${ROOTFS}/boot/initramfs.img" "${ROOTFS}/lib/modules" "$@"
@@ -1048,7 +1055,7 @@ cmd_build() {
         "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/grub.sh" install_uefi "${ROOTFS}${boot_mnt}" "${ROOTFS}${boot_mnt}"
       fi
 
-      if [ "$VM_KERNEL" != "null" ] && [ "$rootfs_uuid" ]; then
+      if [ "$VM_KERNEL" != "null" ] || [ "$VM_KERNEL" == "rootfs" ] && [ "$rootfs_uuid" ]; then
         # 生成 grub 配置
         "$SHELLDIR/grub.sh" gen_config \
           "search --no-floppy --fs-uuid --set=root ${rootfs_uuid}" \
@@ -1133,7 +1140,7 @@ cmd_build() {
 }
 
 cmd_sudo_ip() {
-  docker run -it --rm --init --name root --net=host --privileged --cap-add=all -v /:/opt busybox:latest chroot /opt ip "$@"
+  docker run -it --rm --init --name root --net=host --privileged --cap-add=all -v /:/opt busybox:musl chroot /opt ip "$@"
 }
 
 parse_hostfwd() {
@@ -3311,7 +3318,7 @@ cmd_check() {
   type ssh > /dev/null
   docker --version
   docker ps > /dev/null
-  docker run --rm busybox:latest true
+  docker run --rm busybox:musl true
   touch /dev/kvm
   jq --version
   qemu-img --version
@@ -3329,7 +3336,7 @@ cmd_check_dev() {
   systemd-run --version
   docker --version
   docker ps > /dev/null
-  docker run --rm busybox:latest true
+  docker run --rm busybox:musl true
   touch /dev/kvm
   jq --version
   qemu-img --version

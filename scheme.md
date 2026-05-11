@@ -74,6 +74,7 @@
 - 当 boot 值为 kernel 时，会生成内核到主机文件系统中由 qemu 直接加载
 - 当 boot 值为 legacy 或 uefi 时，会生成内核到虚拟机文件系统中由引导器加载
 - 如果该值为空，则表示不生成内核，那么必须在 docker 或 installer 字段里确保自行生成了内核，否则系统无法启动。
+- 该值为 rootfs，则表示使用 Dockerfile 里的 /boot/vmlinuz 和 /boot/initramfs.img
 
 有以下内核可选
 
@@ -106,12 +107,17 @@ docker image [tag](https://docs.docker.com/engine/reference/commandline/build/#t
 
 docker build [context](https://docs.docker.com/engine/reference/commandline/build/#description)，string 类型，可选。docker build 的构建上下文
 
+### use_tag
+
+避免制作 tag，boolean 类型，可选。如果指定了该字段，则优先使用现有的 tag 而非构建。
+
 
 
 ## installer
 
 安装命令，string 类型，可选。支持环境变量，可写任意命令，支持的环境变量
 
+- QVMM_PATH qvmm工具所在目录
 - ROOTFS 已挂载好的根路径
 - VM_PATH 上述 path 字段对应的路径
 
@@ -137,6 +143,7 @@ docker build [context](https://docs.docker.com/engine/reference/commandline/buil
 
 分区全部已写入完毕，需要做的调整命令，string 类型，可选。支持环境变量，可写任意命令，支持的环境变量
 
+- QVMM_PATH qvmm工具所在目录
 - ROOTFS 已挂载好的根路径
 - VM_PATH 上述 path 字段对应的路径
 

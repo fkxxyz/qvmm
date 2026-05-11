@@ -1,2 +1,2 @@
 #!/bin/sh
-exec docker run -t --rm --net=host --cap-add=NET_ADMIN busybox:latest ip link set dev "$1" up
+exec docker run -t --rm --net=host --cap-add=NET_ADMIN busybox:musl ip link set dev "$1" up
