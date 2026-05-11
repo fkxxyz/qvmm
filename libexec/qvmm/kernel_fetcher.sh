@@ -53,9 +53,30 @@ cmd_fetch() {
   container="qemu_vm_tmp_container_$(date '+%F-%H-%M-%S-%N')"
   docker container create --name "$container" "$kernel_image_tag" ''
   install -Dm644 /dev/null "$dest_kernel"
-  docker container cp "${container}:/boot/vmlinuz" "$dest_kernel"
+  if ! docker container cp "${container}:/boot/vmlinuz" "$dest_kernel"; then
+    echo "Missing /boot/vmlinuz in kernel image: $kernel_image_tag" >&2
+    docker container rm "$container" >/dev/null 2>&1 || true
+    return 1
+  fi
+
+  # Strict validation: docker cp may copy a symlink without its target.
+  # Enforce extracted kernel is a non-empty regular file.
+  if [ ! -f "$dest_kernel" ]; then
+    echo "Invalid extracted kernel: expected regular file (not symlink): $dest_kernel" >&2
+    docker container rm "$container" >/dev/null 2>&1 || true
+    return 1
+  fi
+  if [ ! -s "$dest_kernel" ]; then
+    echo "Extracted kernel is empty: $dest_kernel" >&2
+    docker container rm "$container" >/dev/null 2>&1 || true
+    return 1
+  fi
   install -dm755 "$dest_modules" && rm -r "$dest_modules"
-  docker container cp "${container}:/lib/modules" "$dest_modules"
+  if ! docker container cp "${container}:/lib/modules" "$dest_modules"; then
+    echo "Missing /lib/modules in kernel image: $kernel_image_tag" >&2
+    docker container rm "$container" >/dev/null 2>&1 || true
+    return 1
+  fi
   docker container rm "$container"
 }
 
