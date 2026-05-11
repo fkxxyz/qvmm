@@ -11,6 +11,64 @@ cmd_list() {
   ls -1 "$ROOTDIR/assets/kernel" | sed -nE '/.+\.Dockerfile/{s/(.+)\.Dockerfile/\1/g;p}'
 }
 
+
+# Resolve kernel Dockerfile path mode.
+#
+# When scheme.kernel is a Dockerfile path, we support:
+#   - absolute paths starting with '/'
+#   - relative paths starting with './' (relative to $SCHEMEDIR)
+# Both forms allow shell-style env expansion.
+#
+# Outputs two lines to stdout:
+#   <dockerfile_abs_path>
+#   <context_dir>
+resolve_kernel_dockerfile() {
+  local raw="$1"
+  [ "$raw" ] || return 1
+
+  # Expand env vars (same style used in legacy scheme parsing).
+  local expanded
+  expanded="$(eval "printf '%s' \"$raw\"")"
+
+  case "$expanded" in
+    /*)
+      ;;
+    ./*)
+      if [ ! "${SCHEMEDIR:-}" ]; then
+        echo "SCHEMEDIR is not set; cannot resolve relative kernel Dockerfile: $raw" >&2
+        return 1
+      fi
+      expanded="$SCHEMEDIR/${expanded#./}"
+      ;;
+    *)
+      return 2
+      ;;
+  esac
+
+  local dockerfile
+  dockerfile="$(readlink -f "$expanded")" || return 1
+  if [ ! -f "$dockerfile" ]; then
+    echo "Kernel Dockerfile not found: $dockerfile" >&2
+    return 1
+  fi
+  local context_dir
+  context_dir="$(dirname "$dockerfile")"
+  printf '%s\n%s\n' "$dockerfile" "$context_dir"
+}
+
+sanitize_tag_component() {
+  # Docker tag component safe-ish mapping (lowercase, replace unsafe with '-')
+  # We keep it simple to avoid depending on non-POSIX tools.
+  local s="$1"
+  s="${s,,}"
+  s="${s//\//-}"
+  s="${s//:/-}"
+  s="${s// /-}"
+  s="${s//\t/-}"
+  s="${s//\n/-}"
+  printf '%s' "$s"
+}
+
 cmd_image() {
   # 创建镜像
   # $1 id
@@ -18,6 +76,25 @@ cmd_image() {
   local id="$1"
   [ "$id" ] || return 1
   shift 1
+
+  # Path mode: id is a Dockerfile path.
+  local dockerfile context_dir
+  if out="$(resolve_kernel_dockerfile "$id")"; then
+    dockerfile="$(sed -n '1p' <<<"$out")"
+    context_dir="$(sed -n '2p' <<<"$out")"
+    local tag_id
+    tag_id="dockerfile-$(sanitize_tag_component "$dockerfile")"
+    local kernel_image_tag="qemu-kernel/$tag_id:latest"
+    docker image build -t "$kernel_image_tag" "$@" -f "$dockerfile" "$context_dir"
+    return 0
+  else
+    rc=$?
+    if [ "$rc" -ne 2 ]; then
+      return "$rc"
+    fi
+  fi
+
+  # ID mode: built-in providers under assets/kernel.
   if [ ! -f "${ROOTDIR}/assets/kernel/${id}.Dockerfile" ]; then
     echo "Unsupported kernel: $id" >&2
     return 1
@@ -48,7 +125,14 @@ cmd_fetch() {
   cmd_image "$id" "$@"
 
   # 从镜像中复制出内核和模块
-  local kernel_image_tag="qemu-kernel/$id:latest"
+  local kernel_image_tag
+  if out="$(resolve_kernel_dockerfile "$id")"; then
+    local dockerfile
+    dockerfile="$(sed -n '1p' <<<"$out")"
+    kernel_image_tag="qemu-kernel/dockerfile-$(sanitize_tag_component "$dockerfile"):latest"
+  else
+    kernel_image_tag="qemu-kernel/$id:latest"
+  fi
   local container
   container="qemu_vm_tmp_container_$(date '+%F-%H-%M-%S-%N')"
   docker container create --name "$container" "$kernel_image_tag" ''
@@ -96,7 +180,14 @@ cmd_get_modules(){
   cmd_image "$id"
 
   # 创建容器
-  local kernel_image_tag="qemu-kernel/$id:latest"
+  local kernel_image_tag
+  if out="$(resolve_kernel_dockerfile "$id")"; then
+    local dockerfile
+    dockerfile="$(sed -n '1p' <<<"$out")"
+    kernel_image_tag="qemu-kernel/dockerfile-$(sanitize_tag_component "$dockerfile"):latest"
+  else
+    kernel_image_tag="qemu-kernel/$id:latest"
+  fi
   local container
   container="qemu_vm_tmp_container_$(date '+%F-%H-%M-%S-%N')"
   docker container run --name "$container" "$kernel_image_tag" bash -c '

@@ -25,7 +25,7 @@ cmd_build() {
   [ "$modules" ] || return 1
   shift 5
   if [ ! -f "${ROOTDIR}/assets/boot/${config_id}.sh" ]; then
-    echo "Unsupported kernel: $id" >&2
+    echo "Unsupported boot config: $config_id" >&2
     return 1
   fi
 
