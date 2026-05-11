@@ -1,0 +1,69 @@
+# qvmm - Agent Guidelines
+
+## What This Project Does
+
+qvmm is a Bash-based wrapper around QEMU that turns a Dockerfile (or an installer script) plus a JSON “scheme” into bootable qcow2 disks, then runs and manages multiple VM instances with consistent networking, port forwarding, and host folder sharing.
+
+## Key Entry Points
+
+- `./qvmm`: main CLI (build/create/run/ssh/vnc/monitor/efivar/usb/etc.).
+- `scheme.md`: authoritative documentation of the scheme JSON fields.
+- `boot.sh`, `kernel_fetcher.sh`, `initramfs.sh`: kernel + initramfs build pipeline (Docker-based).
+
+## Project Reality (Non-obvious Constraints)
+
+- **Do not run `./qvmm` as root.** The script rejects root execution for almost all commands (only `mkfs` and `fsck0` are allowed). Privileged operations are routed through `sudo.sh`.
+- **`SCHEME` is required for almost everything.** Many commands fail early if `$SCHEME` is unset or the file does not exist.
+- qvmm relies on **Docker + privileged helpers** (via `sudo.sh`) to perform host-side mounting, `qemu-nbd`, `modprobe nbd`, etc. Expect failures if Docker cannot run privileged containers.
+
+## Repo Layout (High-signal)
+
+- `qvmm` — main implementation (large Bash script)
+- `kernel/*.Dockerfile` — kernel provider images (e.g. `debian`, `ubuntu-20`, `archlinux`, `alpine`)
+- `boot/*.sh` — initramfs boot configs consumed by `boot.sh`
+- `rootfs/`, `boot/`, `kernel/` — assets and build inputs
+- `safe_nbd_device_mounter.sh`, `safe_loop_mounter.sh` — safe device attach/detach helpers
+- `efivar.py` — UEFI NVRAM variable tooling used by `./qvmm run` and `./qvmm efivar ...`
+
+## How qvmm Works (Mental Model)
+
+1. **`build`** reads the scheme, (optionally) builds a Docker image, creates system qcow2 disks, partitions/formats them via `qemu-nbd`, installs rootfs (Docker export and/or `installer` command), then applies optional `config` and writes `fstab` + SSH keys.
+2. **`create`** creates an instance directory: `$VM_PATH/vm-<name>`.
+3. **`run`** creates per-VM overlay snapshots for system disks, creates data disks if needed, sets up networking, optional UEFI NVRAM, host sharing (9p or virtiofs), and launches `qemu-system-x86_64`.
+4. **Management** commands inspect running QEMU processes by scheme UUID, and use unix sockets in the VM directory for VNC/monitor/serial/parallel connections.
+
+## Scheme Details That Matter in Code
+
+When modifying scheme behavior, note these implementation couplings:
+
+- `boot: kernel|legacy|uefi` controls whether the host loads `vmlinuz/initramfs.img` directly, or the VM boots from disk with optional GRUB.
+- `disks[].system: true` disks are treated as **rebuildable system disks**; instance overlays are deleted on rebuild/restore/modify.
+- `virtiofs: true` switches host sharing from QEMU `-virtfs` (9p) to **virtiofsd** with per-share logs in `vm-*/.virtiofs-*.log`.
+- `hostfwd` defaults to `{"ssh":":22"}` if absent; runtime host ports are dynamically allocated and printed by `list`.
+
+## Debugging & Observability (Project-specific)
+
+- Prefer these before changing QEMU args:
+  - `./qvmm run -p <vm>`: print the exact QEMU command line.
+  - `./qvmm cmdline <vm>`: show the cmdline of a running VM (from `/proc/<pid>/cmdline`).
+  - `./qvmm run -f <vm>`: foreground mode (useful for boot/kernel/systemd issues).
+- When `run` fails in background mode, check:
+  - `vm-*/qemu.log` and `vm-*/qemu.exit`.
+  - For virtiofs: `vm-*/.virtiofs-<id>.log` printed on failure with exit code.
+- If SSH cannot connect but the VM seems running, use `vnc` and check console output; this is explicitly expected for systemd stalls.
+
+## UEFI / NVRAM Gotchas
+
+- UEFI mode maintains per-VM `nvram.fd`. `./qvmm run` validates it via `efivar.py` and may refuse to continue if it is invalid.
+- If device ordering changes, qvmm may delete the `BootOrder` EFI variable to force a clean boot order.
+
+## Networking Notes
+
+- Default mode uses QEMU user networking (`-netdev user,...`) with hostfwd rules; host ports are chosen from a free-port scan starting at **12282**.
+- Optional scheme `network.*` creates a named Docker bridge plus a tap device per VM and runs a DHCP server container (`networkboot/dhcpd`).
+
+## Making Changes Safely (For Agents)
+
+- Keep changes localized to the relevant command function in `qvmm` (e.g. `cmd_build`, `cmd_run`, `parse_hostfwd`).
+- For disk/mount logic, understand `safe_nbd_device_mounter.sh` and the “disconnect_all then connect” pattern; changes here can cause device leaks.
+- If you change scheme semantics, update `scheme.md` accordingly (it is the user-facing contract).
