@@ -2,6 +2,7 @@
 set -e
 
 SHELLDIR="$(dirname "$(readlink -f "$0")")"
+ROOTDIR="$(readlink -f "$SHELLDIR/../..")"
 
 print_grub_menuentry(){
   # 生成 grub.cfg 菜单入口
@@ -34,7 +35,7 @@ menuentry '%s' {
 }
 
 cmd_gen_config() {
-  cat "$SHELLDIR/assets/grub/grub.cfg"
+  cat "$ROOTDIR/assets/grub/grub.cfg"
   print_grub_menuentry "$@"
 }
 
@@ -277,4 +278,3 @@ main(){
 }
 
 main "$@"
-

@@ -6,7 +6,7 @@
   "bootloader": "grub",
   "kernel": "alpine",
   "path": "$HOME/.cache/qemu-vm-busybox-uefi",
-  "installer": "\"$SHELLDIR/busybox_rootfs.sh\" build \"${ROOTFS}\"",
+  "installer": "\"$SHELLDIR/libexec/qvmm/busybox_rootfs.sh\" build \"${ROOTFS}\"",
   "volume": {
     "$HOME/.cache/qemu-vm-busybox": "/vm",
     "log": "/var/log"
@@ -48,4 +48,3 @@
     }
   ]
 }
-

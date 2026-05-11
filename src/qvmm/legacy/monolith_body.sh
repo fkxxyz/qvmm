@@ -9,7 +9,7 @@ set -e
 cmd_kernel() {
   # 列出所有支持的内核
   # shellcheck disable=SC2012
-  "$SHELLDIR/kernel_fetcher.sh" list
+  "$SHELLDIR/libexec/qvmm/kernel_fetcher.sh" list
 }
 
 cmd_kernel_make() {
@@ -24,7 +24,7 @@ cmd_kernel_make() {
   shift 2
   local tmp_modules
   tmp_modules="$(mktemp -d /tmp/qemu_vm_tmp_modules_XXXXXXX)"
-  "$SHELLDIR/boot.sh" build "$id" qemu "$dist/vmlinuz" "$dist/initramfs.img" "$tmp_modules/modules" "$@"
+  "$SHELLDIR/libexec/qvmm/boot.sh" build "$id" qemu "$dist/vmlinuz" "$dist/initramfs.img" "$tmp_modules/modules" "$@"
 
   if [ "$NO_BUILD_KERNEL_MODULES_DISK" != "1" ]; then
     # 创建临时的模块的磁盘镜像
@@ -34,22 +34,22 @@ cmd_kernel_make() {
     local modules_size
     modules_size="$(du -s "$tmp_modules" | cut -d $'\t' -f 1)"
     qemu-img create -f qcow2 "$tmp_module_disk" "$((modules_size*5))K"
-    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+    "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
     local nbd_device
-    nbd_device="$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$tmp_module_disk")"
-    "$SHELLDIR/sudo.sh" docker_sudo mkfs.ext4 -F -O ^has_journal "$nbd_device" >/dev/null
+    nbd_device="$("$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" connect "$tmp_module_disk")"
+    "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo mkfs.ext4 -F -O ^has_journal "$nbd_device" >/dev/null
 
     # 复制模块到磁盘镜像
     local tmp_modules_mnt
     tmp_modules_mnt="$(mktemp -d /tmp/qemu_vm_tmp_mnt_XXXXXXX)"
-    "$SHELLDIR/sudo.sh" docker_systemd_run_sudo bash -c "
+    "$SHELLDIR/libexec/qvmm/sudo.sh" docker_systemd_run_sudo bash -c "
       mount -t ext4 '$nbd_device' '$tmp_modules_mnt'
       cp -r '$tmp_modules/modules/'* '$tmp_modules_mnt'
       umount '$tmp_modules_mnt'
       exit
     "
     rm -rf "$tmp_modules_mnt"
-    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "$nbd_device"
+    "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect "$nbd_device"
 
     # 磁盘镜像生效
     mv "$tmp_module_disk" "$dist/kernel-modules.ext4.qcow2"
@@ -185,7 +185,7 @@ cmd_restore() {
   done
 
   # 清理所有的 nbd 设备
-  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+  "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
 }
 
 cmd_modify() {
@@ -260,7 +260,7 @@ cmd_modify() {
   done
 
   # 清理所有的 nbd 设备
-  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+  "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
 
   # 绑定磁盘到系统 nbd 设备
   local nbd_device_list=()   # 每个元素类似 /dev/nbd0 的格式
@@ -272,7 +272,7 @@ cmd_modify() {
       continue
     fi
     local disk_path="$VM_PATH/disk-${disk_id_list[$i]}.qcow2"
-    nbd_device_list+=("$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$disk_path")")
+    nbd_device_list+=("$("$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" connect "$disk_path")")
   done
 
   # 读取所有磁盘的挂载点
@@ -323,20 +323,20 @@ cmd_modify() {
   local mount_point
   while read -r mount_point; do
     [ "$mount_point" ] || continue
-    "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "$mount_point"
-    "$SHELLDIR/sudo.sh" docker_systemd_run_sudo mount "${mount_points_map[$mount_point]}" "$mount_point"
+    "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo mkdir -p "$mount_point"
+    "$SHELLDIR/libexec/qvmm/sudo.sh" docker_systemd_run_sudo mount "${mount_points_map[$mount_point]}" "$mount_point"
   done < <(echo "$mount_point_keys" | sort -u)
 
   # 开始调整
   eval "command_str=\"$command\""
   # shellcheck disable=SC2154
   echo "modify rootfs: $command_str"
-  "$SHELLDIR/sudo.sh" docker_sudo bash -c "$command_str"
+  "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo bash -c "$command_str"
 
   # 解绑虚拟磁盘
   for ((i = ${#nbd_device_list[@]} - 1; i >= 0; i--)); do
-    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}" >/dev/null || \
-    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}"
+    "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}" >/dev/null || \
+    "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}"
   done
 }
 
@@ -392,7 +392,7 @@ cmd_fsck() {
   mkdir -p "$VM_PATH"
 
   # 清理所有的 nbd 设备
-  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+  "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
 
   # 绑定所有快照磁盘到系统 nbd 设备
   local nbd_device_list=()   # 每个元素类似 /dev/nbd0 的格式
@@ -404,7 +404,7 @@ cmd_fsck() {
     if [ ! -f "$disk_path" ]; then
       continue
     fi
-    nbd_device_list+=("$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$disk_path")")
+    nbd_device_list+=("$("$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" connect "$disk_path")")
   done
 
   # 检查所有分区
@@ -416,15 +416,15 @@ cmd_fsck() {
       elems+=("$nbd_device" "$fs_type")
     done < <(lsblk "${nbd_device_list["$i"]}" -JOb | jq -r '.blockdevices[].children[] | "\(.path) \(.fstype)"' 2>/dev/null)
     for ((j = 0; j < ${#elems[@]}; j+=2)); do
-      "$SHELLDIR/sudo.sh" docker_sudo_it "$0" fsck0 "${elems["$j"]}" "${elems["$((j+1))"]}"
+      "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo_it "$0" fsck0 "${elems["$j"]}" "${elems["$((j+1))"]}"
       printf '\n'
     done
   done
 
   # 解绑虚拟磁盘
   for ((i = ${#nbd_device_list[@]} - 1; i >= 0; i--)); do
-    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}" >/dev/null || \
-    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}"
+    "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}" >/dev/null || \
+    "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}"
   done
 }
 
@@ -507,7 +507,7 @@ edit a virtual machine's file system.
   mkdir -p "$VM_PATH"
 
   # 清理所有的 nbd 设备
-  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+  "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
 
   # 绑定所有快照磁盘到系统 nbd 设备
   echo "binding all disks to nbd devices ..."
@@ -520,7 +520,7 @@ edit a virtual machine's file system.
     if [ ! -f "$disk_path" ]; then
       continue
     fi
-    nbd_device_list+=("$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$disk_path")")
+    nbd_device_list+=("$("$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" connect "$disk_path")")
   done
 
   # 读取所有磁盘的挂载点
@@ -573,8 +573,8 @@ edit a virtual machine's file system.
   local mount_point
   while read -r mount_point; do
     [ "$mount_point" ] || continue
-    "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "$mount_point"
-    "$SHELLDIR/sudo.sh" docker_systemd_run_sudo mount "${mount_points_map[$mount_point]}" "$mount_point"
+    "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo mkdir -p "$mount_point"
+    "$SHELLDIR/libexec/qvmm/sudo.sh" docker_systemd_run_sudo mount "${mount_points_map[$mount_point]}" "$mount_point"
   done < <(echo "$mount_point_keys" | sort -u)
 
   if [ "$interactive_mode" == "1" ]; then
@@ -592,14 +592,14 @@ edit a virtual machine's file system.
     eval "command_str=\"$command\""
     # shellcheck disable=SC2154
     echo "edit rootfs: $command_str"
-    "$SHELLDIR/sudo.sh" docker_sudo bash -c "$command_str"
+    "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo bash -c "$command_str"
   fi
 
   # 解绑虚拟磁盘
   echo "umounting ..."
   for ((i = ${#nbd_device_list[@]} - 1; i >= 0; i--)); do
-    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}" >/dev/null || \
-    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}"
+    "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}" >/dev/null || \
+    "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}"
   done
   echo "edit success."
 }
@@ -783,7 +783,7 @@ cmd_build() {
     done < <(jq -r '.disks[].system' <<< "$scheme_json")
 
   # 清理所有的 nbd 设备
-  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+  "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
 
   # 创建所有系统临时虚拟磁盘
   local i j k
@@ -819,7 +819,7 @@ cmd_build() {
       continue
     fi
     local tmp_disk_path="$tmp_disk_dir/disk-${disk_id_list[$i]}.qcow2"
-    nbd_device_list+=("$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$tmp_disk_path")")
+    nbd_device_list+=("$("$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" connect "$tmp_disk_path")")
   done
 
   # 确定引导盘设备
@@ -889,14 +889,14 @@ cmd_build() {
     done
     fdisk_cmd="${fdisk_cmd}w\\n"  # 将改动实际写入到磁盘并退出
     # shellcheck disable=SC2059
-    printf "$fdisk_cmd" | "$SHELLDIR/sudo.sh" docker_sudo_i fdisk "${nbd_device}" >/dev/null
+    printf "$fdisk_cmd" | "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo_i fdisk "${nbd_device}" >/dev/null
 
     # 格式化分区
     for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
       if [ "${partition_fs_label_list[$j]}" != "null" ]; then
-        "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" "${partition_fs_label_list[$j]}"
+        "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" "${partition_fs_label_list[$j]}"
       else
-        "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" ""
+        "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" ""
       fi
     done
 
@@ -935,8 +935,8 @@ cmd_build() {
   local mount_point
   while read -r mount_point; do
     [ "$mount_point" ] || continue
-    "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "$mount_point"
-    "$SHELLDIR/sudo.sh" docker_systemd_run_sudo mount "${mount_points_map[$mount_point]}" "$mount_point"
+    "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo mkdir -p "$mount_point"
+    "$SHELLDIR/libexec/qvmm/sudo.sh" docker_systemd_run_sudo mount "${mount_points_map[$mount_point]}" "$mount_point"
   done < <(echo "$mount_point_keys" | sort -u)
 
   if [ "$VM_FSTAB" == "true" ]; then
@@ -996,12 +996,12 @@ cmd_build() {
     local container
     container="tmp_container_$(date '+%F-%H-%M-%S-%N')"
     docker container create --name "$container" "$VM_DOCKER_TAG" ''
-    docker container export "$container" | "$SHELLDIR/sudo.sh" docker_sudo_i tar xf - -C "${ROOTFS}"
-    "$SHELLDIR/sudo.sh" docker_sudo rm -f "${ROOTFS}/.dockerenv"
-    printf 'localhost\n' | "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}/etc/hostname"
+    docker container export "$container" | "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo_i tar xf - -C "${ROOTFS}"
+    "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo rm -f "${ROOTFS}/.dockerenv"
+    printf 'localhost\n' | "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}/etc/hostname"
     local resolv_override="${ROOTFS}/etc/resolv.conf.override"
     if [ -e "$resolv_override" ] || [ -h "$resolv_override" ]; then
-      "$SHELLDIR/sudo.sh" docker_sudo mv "$resolv_override" "${ROOTFS}/etc/resolv.conf"
+      "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo mv "$resolv_override" "${ROOTFS}/etc/resolv.conf"
     fi
     docker container rm "$container"
   fi
@@ -1009,13 +1009,13 @@ cmd_build() {
   if [ "$VM_INSTALLER" != "null" ]; then
     eval installer_str=\"$VM_INSTALLER\"
     echo "install rootfs: $installer_str"
-    "$SHELLDIR/sudo.sh" docker_sudo bash -c "$installer_str"
+    "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo bash -c "$installer_str"
 
     # 检查 init 程序
     if [ "$VM_CUSTOM_BOOT" != "true" ]; then
       if [ ! -x "${ROOTFS}/sbin/init" ] && [ ! -h "${ROOTFS}/sbin/init" ] && [ ! -x "${ROOTFS}/init" ]; then
         echo "Warnning: no init file in rootfs. please check installer script." >&2
-        # "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+        # "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
         # return 1
       fi
     fi
@@ -1025,8 +1025,8 @@ cmd_build() {
   if [ "$VM_BOOT" != "kernel" ]; then
     if [ "$VM_KERNEL" != "null" ] && [ "$VM_KERNEL" != "rootfs" ]; then
       # 安装内核、内核模块
-      "$SHELLDIR/sudo.sh" docker_sudo rm -rf "${ROOTFS}/lib/modules"
-      "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/boot.sh" build "$VM_KERNEL" qemu "${ROOTFS}/boot/vmlinuz" "${ROOTFS}/boot/initramfs.img" "${ROOTFS}/lib/modules" "$@"
+      "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo rm -rf "${ROOTFS}/lib/modules"
+      "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo "$SHELLDIR/libexec/qvmm/boot.sh" build "$VM_KERNEL" qemu "${ROOTFS}/boot/vmlinuz" "${ROOTFS}/boot/initramfs.img" "${ROOTFS}/lib/modules" "$@"
     fi
 
     # 获取根分区的 uuid （供引导器使用）
@@ -1043,19 +1043,19 @@ cmd_build() {
     if [ "$VM_BOOTLOADER" == "grub" ]; then
       # 安装 grub 引导
       if [ "$VM_BOOT" == "legacy" ]; then
-        "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/grub.sh" install_legacy "${ROOTFS}${boot_mnt}" "${boot_device}"
+        "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo "$SHELLDIR/libexec/qvmm/grub.sh" install_legacy "${ROOTFS}${boot_mnt}" "${boot_device}"
       else
-        "$SHELLDIR/sudo.sh" docker_sudo "$SHELLDIR/grub.sh" install_uefi "${ROOTFS}${boot_mnt}" "${ROOTFS}${boot_mnt}"
+        "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo "$SHELLDIR/libexec/qvmm/grub.sh" install_uefi "${ROOTFS}${boot_mnt}" "${ROOTFS}${boot_mnt}"
       fi
 
       if [ "$VM_KERNEL" != "null" ] || [ "$VM_KERNEL" == "rootfs" ] && [ "$rootfs_uuid" ]; then
         # 生成 grub 配置
-        "$SHELLDIR/grub.sh" gen_config \
+        "$SHELLDIR/libexec/qvmm/grub.sh" gen_config \
           "search --no-floppy --fs-uuid --set=root ${rootfs_uuid}" \
           "/boot/vmlinuz" "/boot/initramfs.img" \
           "$VM_NAME" \
           "root=UUID=$rootfs_uuid $VM_APPEND" | \
-          "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}${boot_mnt}/grub/grub.cfg"
+          "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}${boot_mnt}/grub/grub.cfg"
       fi
     fi
   fi
@@ -1064,11 +1064,11 @@ cmd_build() {
   if [ "$VM_FSTAB" == "true" ]; then
     # 创建 volume 所需挂载点
     for ((i = 0; i < ${#VM_VOLUME_TARGET[@]}; i++)); do
-      "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "${ROOTFS}${VM_VOLUME_TARGET[$i]}"
+        "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo mkdir -p "${ROOTFS}${VM_VOLUME_TARGET[$i]}"
     done
 
     # 写入 fstab
-    "$SHELLDIR/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}/etc/fstab" <<< "$fstab_str"
+      "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo_i install -Dm644 /dev/stdin "${ROOTFS}/etc/fstab" <<< "$fstab_str"
   fi
 
   # 写入 ssh key
@@ -1077,14 +1077,14 @@ cmd_build() {
     if [ ! -f "$VM_PATH/id_rsa" ] || [ ! -f "$VM_PATH/id_rsa.pub" ]; then
       ssh-keygen -t rsa -f "$VM_PATH/id_rsa" -N ''
     fi
-    "$SHELLDIR/sudo.sh" docker_sudo install -Dm644 "$VM_PATH/id_rsa.pub" "${ROOTFS}/root/.ssh/authorized_keys"
+    "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo install -Dm644 "$VM_PATH/id_rsa.pub" "${ROOTFS}/root/.ssh/authorized_keys"
   fi
 
   # 最终配置
   if [ "$VM_CONFIG" != "null" ]; then
     eval installer_str=\"$VM_CONFIG\"
     echo "configure rootfs: $installer_str"
-    "$SHELLDIR/sudo.sh" docker_sudo bash -c "$installer_str"
+      "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo bash -c "$installer_str"
   fi
 
   # 清理非系统磁盘对应的挂载点
@@ -1101,15 +1101,15 @@ cmd_build() {
 
     # 重置挂载点为空目录
     for ((j = 0; j < ${#partition_mount_point_list[@]}; j++)); do
-      "$SHELLDIR/sudo.sh" docker_sudo rm -rf "${ROOTFS}${partition_mount_point_list[$j]}"
-      "$SHELLDIR/sudo.sh" docker_sudo mkdir -p "${ROOTFS}${partition_mount_point_list[$j]}"
+        "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo rm -rf "${ROOTFS}${partition_mount_point_list[$j]}"
+        "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo mkdir -p "${ROOTFS}${partition_mount_point_list[$j]}"
     done
   done
 
   # 解绑虚拟磁盘
   for ((i = ${#nbd_device_list[@]} - 1; i >= 0; i--)); do
-    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}" >/dev/null || \
-    "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}"
+      "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}" >/dev/null || \
+      "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect "${nbd_device_list[$i]}"
   done
 
   # 生效所有创建的虚拟磁盘
@@ -1785,7 +1785,7 @@ remove a virtual machine.
   done
 
   # 清理所有的 nbd 设备
-  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+  "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
 }
 
 cmd_get_free_port_n(){
@@ -2500,7 +2500,7 @@ run a virtual machine.
     done < <(jq -r '.disks[].system' <<< "$scheme_json")
 
   # 清理所有的 nbd 设备
-  "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+  "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
 
   if [ "$VM_BOOT" == "kernel" ]; then
     # 确保内核模块的磁盘的快照存在
@@ -2599,11 +2599,11 @@ run a virtual machine.
 
       if [ "${#partition_fs_type_list[@]}" != "0" ]; then
         # 清理所有的 nbd 设备
-        "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect_all
+        "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
 
         # 绑定磁盘到系统 nbd 设备
         local nbd_device
-        nbd_device="$("$SHELLDIR/safe_nbd_device_mounter.sh" connect "$disk_path")"
+        nbd_device="$("$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" connect "$disk_path")"
 
         # 分区
         local fdisk_cmd
@@ -2619,19 +2619,19 @@ run a virtual machine.
         done
         fdisk_cmd="${fdisk_cmd}w\\n"  # 将改动实际写入到磁盘并退出
         # shellcheck disable=SC2059
-        printf "$fdisk_cmd" | "$SHELLDIR/sudo.sh" docker_sudo_i fdisk "$nbd_device" >/dev/null
+        printf "$fdisk_cmd" | "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo_i fdisk "$nbd_device" >/dev/null
 
         # 格式化分区
         for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
           if [ "${partition_fs_label_list[$j]}" != "null" ]; then
-            "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" "${partition_fs_label_list[$j]}"
+            "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" "${partition_fs_label_list[$j]}"
           else
-            "$SHELLDIR/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" ""
+            "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" ""
           fi
         done
 
         # 解绑磁盘
-        "$SHELLDIR/safe_nbd_device_mounter.sh" disconnect "${nbd_device}"
+        "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect "${nbd_device}"
       fi
     fi
   done
@@ -2815,7 +2815,7 @@ run a virtual machine.
   fi
   if [ "$tuntap" ]; then
     qemu_args+=(
-      "-netdev" "tap,id=eth_c,ifname=${tuntap},script=$SHELLDIR/qemu-ifup,downscript=no"
+      "-netdev" "tap,id=eth_c,ifname=${tuntap},script=$SHELLDIR/libexec/qvmm/qemu-ifup,downscript=no"
       "-device" "virtio-net-pci,netdev=eth_c,mac=$CUSTOM_TAP_MAC"
     )
     device_order_describe+="$(printf '%s:netdev:%s' "eth_c" "tap")
@@ -2823,7 +2823,7 @@ run a virtual machine.
   fi
   if [ "$VM_BRIDGE" != "null" ]; then
     qemu_args+=(
-      "-netdev" "tap,id=eth_tuntap,ifname=${tuntap_name},script=$SHELLDIR/qemu-ifup,downscript=no"
+      "-netdev" "tap,id=eth_tuntap,ifname=${tuntap_name},script=$SHELLDIR/libexec/qvmm/qemu-ifup,downscript=no"
       "-device" "virtio-net-pci,netdev=eth_tuntap"
     )
     device_order_describe+="$(printf '%s:netdev:%s' "eth_tuntap" "tap")
