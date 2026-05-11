@@ -1,0 +1,29 @@
+{
+  "name": "it-alpine-sshd",
+  "uuid": "d44d2903-5237-4a0e-bcca-f90561577d1c",
+  "memory": 384,
+  "path": "${SHELLDIR}/.cache/qvmm-it-alpine-sshd",
+  "boot": "kernel",
+  "kernel": "alpine",
+  "docker": {
+    "file": "${SHELLDIR}/rootfs/alpine.Dockerfile",
+    "tag": "qvmm-test/alpine-sshd:latest"
+  },
+  "hostfwd": {
+    "ssh": ":22"
+  },
+  "disks": [
+    {
+      "id": "system",
+      "size": "1G",
+      "system": true,
+      "partitions": [
+        {
+          "fs_type": "ext4",
+          "size": "full",
+          "mount_point": "/"
+        }
+      ]
+    }
+  ]
+}

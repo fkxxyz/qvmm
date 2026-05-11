@@ -1226,6 +1226,12 @@ cmd_call_ssh() {
     ssh_suffix_args+=("$cmd")
   fi
   ssh_args+=("${other_args[@]}")
+
+  # Avoid failures when the forwarded host port is reused across runs.
+  # The VM host key changes every boot, so the old key must be removed.
+  if [ -f "$vm_path/known_hosts" ]; then
+    ssh-keygen -R "[127.0.0.1]:${ssh_port}" -f "$vm_path/known_hosts" >/dev/null 2>&1 || true
+  fi
   ssh \
       -i "$vm_path/id_rsa" \
       -o StrictHostKeyChecking=no \

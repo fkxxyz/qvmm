@@ -16,6 +16,7 @@ boot_modules=(
 
   virtio_pci
   virtio_blk
+  virtio_net
   9pnet_virtio
   9p
 
@@ -66,6 +67,7 @@ modprobe ata_piix
 
 modprobe virtio_pci
 modprobe virtio_blk
+modprobe virtio_net
 modprobe 9pnet_virtio
 modprobe 9p
 
