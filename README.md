@@ -110,7 +110,7 @@ RUN \
 }
 ```
 
-方案中定义了方案名称、内存大小、引导方式、虚拟磁盘位置、Dockerfile位置、共享文件夹、磁盘分区布局等信息。方案文档详见 [scheme.md](scheme.md) ，里面介绍了每个字段的意义
+方案中定义了方案名称、内存大小、引导方式、虚拟磁盘位置、Dockerfile位置、共享文件夹、磁盘分区布局等信息。方案文档详见 [docs/scheme.md](docs/scheme.md) ，里面介绍了每个字段的意义
 
 
 
@@ -221,13 +221,13 @@ SCHEME=~/qvmm/debian/scheme.json ./qvmm clear vm1
 该项目下有许多样例方案文件可参考
 
 ```shell
-ls *.json
+ls examples/schemes/*.json
 ```
 
 可直接尝试
 
 ```shell
-export SCHEME=./vm_scheme_example.json
+export SCHEME=./examples/schemes/vm_scheme_example.json
 ./qvmm build
 ./qvmm create vm1
 ./qvmm list
@@ -243,7 +243,7 @@ export SCHEME=./vm_scheme_example.json
 
 ## 最佳实践
 
-在虚拟机的维护上，只需编写 Dockerfile 和 [json方案文件](scheme.md)，可将这两个文件提交到自己的项目仓库里维护
+在虚拟机的维护上，只需编写 Dockerfile 和 [json方案文件](docs/scheme.md)，可将这两个文件提交到自己的项目仓库里维护
 
 SCHEME 是环境变量，用于指定虚拟机配置方案的 json 文件的位置，为方便使用可将它 export 到当前 shell 中
 

@@ -31,4 +31,6 @@ By default, tests use the dedicated scheme:
 
 - `vm_scheme_it_alpine.json`
 
+  (now located at `examples/schemes/vm_scheme_it_alpine.json`)
+
 It builds a minimal Alpine rootfs via Docker, boots with `boot=kernel`, then verifies SSH access.

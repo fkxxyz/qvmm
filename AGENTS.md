@@ -6,8 +6,11 @@ qvmm is a Bash-based wrapper around QEMU that turns a Dockerfile (or an installe
 
 ## Key Entry Points
 
-- `./qvmm`: main CLI (build/create/run/ssh/vnc/monitor/efivar/usb/etc.).
-- `scheme.md`: authoritative documentation of the scheme JSON fields.
+- `./qvmm`: repo-root compatibility wrapper (recommended when working in this repo).
+- `bin/qvmm`: executable entrypoint.
+- `src/qvmm/main.sh`: Stage 2 internal entrypoint (dispatch + module loading).
+- `src/qvmm/legacy/`: legacy monolith kept for compatibility during extraction.
+- `docs/scheme.md`: authoritative documentation of the scheme JSON fields.
 - `boot.sh`, `kernel_fetcher.sh`, `initramfs.sh`: kernel + initramfs build pipeline (Docker-based).
 
 ## Project Reality (Non-obvious Constraints)
@@ -18,12 +21,18 @@ qvmm is a Bash-based wrapper around QEMU that turns a Dockerfile (or an installe
 
 ## Repo Layout (High-signal)
 
-- `qvmm` — main implementation (large Bash script)
-- `kernel/*.Dockerfile` — kernel provider images (e.g. `debian`, `ubuntu-20`, `archlinux`, `alpine`)
-- `boot/*.sh` — initramfs boot configs consumed by `boot.sh`
-- `rootfs/`, `boot/`, `kernel/` — assets and build inputs
-- `safe_nbd_device_mounter.sh`, `safe_loop_mounter.sh` — safe device attach/detach helpers
-- `efivar.py` — UEFI NVRAM variable tooling used by `./qvmm run` and `./qvmm efivar ...`
+- `qvmm` — repo-root wrapper that delegates to `bin/qvmm`
+- `bin/qvmm` — CLI entrypoint
+- `src/qvmm/` — Stage 2 module tree (dispatch, libs, extracted commands)
+  - `src/qvmm/legacy/` — legacy monolith kept as a compatibility layer
+- `assets/` — provider assets and static inputs
+  - `assets/kernel/*.Dockerfile` — kernel provider images
+  - `assets/boot/*.sh` — initramfs boot configs consumed by `boot.sh`
+  - `assets/rootfs/*.Dockerfile` — rootfs provider Dockerfiles (examples/tests)
+  - `assets/grub/grub.cfg` — GRUB template
+- `examples/schemes/` — example scheme JSON files
+- `docs/` — user-facing documentation (including scheme contract)
+- `tools/efivar.py` — UEFI NVRAM variable tooling used by `run` / `efivar`
 
 ## How qvmm Works (Mental Model)
 

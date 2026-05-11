@@ -6,8 +6,11 @@ qvmm 是一个基于 Bash 的 QEMU 封装器：它将 Dockerfile（或安装脚�
 
 ## 关键入口
 
-- `./qvmm`: 主 CLI（build/create/run/ssh/vnc/monitor/efivar/usb/etc.）。
-- `scheme.md`: scheme JSON 字段的权威文档。
+- `./qvmm`: 仓库根目录兼容 wrapper（在本仓库内工作时推荐使用）。
+- `bin/qvmm`: 可执行入口。
+- `src/qvmm/main.sh`: Stage 2 内部入口（dispatch + 模块加载）。
+- `src/qvmm/legacy/`: 为兼容保留的 legacy monolith（用于渐进抽取）。
+- `docs/scheme.md`: scheme JSON 字段的权威文档。
 - `boot.sh`, `kernel_fetcher.sh`, `initramfs.sh`: 内核 + initramfs 构建流水线（基于 Docker）。
 
 ## 项目现实情况（不明显的约束）
@@ -18,12 +21,18 @@ qvmm 是一个基于 Bash 的 QEMU 封装器：它将 Dockerfile（或安装脚�
 
 ## 仓库结构（高信号）
 
-- `qvmm` — 主要实现（大型 Bash 脚本）
-- `kernel/*.Dockerfile` — 内核提供者镜像（例如 `debian`, `ubuntu-20`, `archlinux`, `alpine`）
-- `boot/*.sh` — `boot.sh` 使用的 initramfs 启动配置
-- `rootfs/`, `boot/`, `kernel/` — 资源与构建输入
-- `safe_nbd_device_mounter.sh`, `safe_loop_mounter.sh` — 安全的设备 attach/detach 辅助脚本
-- `efivar.py` — UEFI NVRAM 变量工具，被 `./qvmm run` 和 `./qvmm efivar ...` 使用
+- `qvmm` — 仓库根目录 wrapper，转发到 `bin/qvmm`
+- `bin/qvmm` — CLI 入口
+- `src/qvmm/` — Stage 2 模块树（dispatch、libs、已抽取的 commands）
+  - `src/qvmm/legacy/` — 为兼容保留的 legacy monolith
+- `assets/` — provider 资源与静态输入
+  - `assets/kernel/*.Dockerfile` — kernel provider 镜像
+  - `assets/boot/*.sh` — `boot.sh` 使用的 initramfs 启动配置
+  - `assets/rootfs/*.Dockerfile` — rootfs provider Dockerfile（示例/测试）
+  - `assets/grub/grub.cfg` — GRUB 模板
+- `examples/schemes/` — scheme JSON 示例文件
+- `docs/` — 面向用户的文档（包括 scheme 契约）
+- `tools/efivar.py` — UEFI NVRAM 变量工具（供 `run` / `efivar` 使用）
 
 ## qvmm 如何工作（心智模型）
 
