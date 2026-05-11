@@ -69,6 +69,15 @@ cmd_check_scheme() {
     echo "invalid SCHEME environment: $SCHEME" >&2
     return 1
   fi
+
+  # Inject the absolute directory of the current scheme file.
+  # This must happen before any scheme field is expanded via eval.
+  # Always override user-provided values to avoid inconsistent behavior.
+  SCHEMEDIR="$(dirname "$(readlink -f "$SCHEME")")"
+  export SCHEMEDIR
+  # Compatibility alias (less preferred name)
+  SCHEME_DIR="$SCHEMEDIR"
+  export SCHEME_DIR
 }
 
 cmd_mkfs() {

@@ -32,6 +32,10 @@
 
 虚拟机磁盘等数据存放的位置，string 类型，必选。支持环境变量
 
+支持的环境变量包括：
+
+- SCHEMEDIR scheme 文件所在目录的绝对路径（自动注入；等价别名 SCHEME_DIR）
+
 
 
 ## boot
@@ -76,6 +80,22 @@
 - 如果该值为空，则表示不生成内核，那么必须在 docker 或 installer 字段里确保自行生成了内核，否则系统无法启动。
 - 该值为 rootfs，则表示使用 Dockerfile 里的 /boot/vmlinuz 和 /boot/initramfs.img
 
+### 自定义内核 Dockerfile（路径模式）
+
+从 v0.x 起（以实际代码为准），kernel 字段除了内置内核 id 之外，还支持直接指定 **Dockerfile 路径** 来构建内核（qvmm 会用 docker build 构建镜像，并从镜像中复制出内核与模块）。
+
+支持的路径形式：
+
+- 以 `/` 开头：绝对路径 Dockerfile（允许包含环境变量，如 `$HOME/...`，会进行一次 shell 风格展开）
+- 以 `./` 开头：相对路径 Dockerfile（相对 **scheme 文件所在目录**；同样允许环境变量展开）
+
+当使用路径模式时，Docker build 的默认 context 为 Dockerfile 所在目录。
+
+内核镜像必须提供以下产物路径：
+
+- `/boot/vmlinuz`
+- `/lib/modules`
+
 有以下内核可选
 
 - debian
@@ -99,6 +119,10 @@
 
 [Dockerfile](https://docs.docker.com/engine/reference/builder/) 的路径，string 类型，可选。如果不指定该 file 字段，那么后面的 context 字段必须指定且含有 Dockerfile
 
+该字段支持环境变量展开；可使用 `$SCHEMEDIR` 来引用 scheme 文件所在目录，例如：
+
+`"$SCHEMEDIR/rootfs.Dockerfile"`
+
 ### tag
 
 docker image [tag](https://docs.docker.com/engine/reference/commandline/build/#tag-an-image--t)，string 类型，必选。会在 build 阶段根据 Dockerfile 制作出的 docker 镜像的 tag
@@ -106,6 +130,10 @@ docker image [tag](https://docs.docker.com/engine/reference/commandline/build/#t
 ### context
 
 docker build [context](https://docs.docker.com/engine/reference/commandline/build/#description)，string 类型，可选。docker build 的构建上下文
+
+该字段支持环境变量展开；例如将 scheme 目录作为 context：
+
+`"$SCHEMEDIR"`
 
 ### use_tag
 
@@ -120,6 +148,7 @@ docker build [context](https://docs.docker.com/engine/reference/commandline/buil
 - QVMM_PATH qvmm工具所在目录
 - ROOTFS 已挂载好的根路径
 - VM_PATH 上述 path 字段对应的路径
+- SCHEMEDIR scheme 文件所在目录的绝对路径（自动注入；等价别名 SCHEME_DIR）
 
 
 
@@ -146,6 +175,7 @@ docker build [context](https://docs.docker.com/engine/reference/commandline/buil
 - QVMM_PATH qvmm工具所在目录
 - ROOTFS 已挂载好的根路径
 - VM_PATH 上述 path 字段对应的路径
+- SCHEMEDIR scheme 文件所在目录的绝对路径（自动注入；等价别名 SCHEME_DIR）
 
 
 
@@ -221,4 +251,3 @@ id，string 类型，必选。qcow2虚拟磁盘会以 id 命名，不能与其�
 #### mount_point
 
 虚拟机内挂载点，string 类型，可选。
-
