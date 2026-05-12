@@ -2775,6 +2775,17 @@ run a virtual machine.
   # 主机目录的挂载
   if [ "$VM_VIRTIOFS" == "true" ]; then
     local virtiofsd_pids=()
+
+    # memdev/numa 属于整机级别配置（不随 volume 数量变化）。
+    local memdev_size="$memory_size"
+    if [[ "$memdev_size" =~ ^[0-9]+$ ]]; then
+      memdev_size="${memdev_size}M"
+    fi
+    qemu_args+=(
+      "-object" "memory-backend-file,id=mem0,size=${memdev_size},mem-path=/dev/shm,share=on"
+      "-numa" "node,memdev=mem0"
+    )
+
     local id
     for ((i = 0; i < ${#VM_VOLUME_SOURCE[@]}; i++)); do
       id="id_$(printf '%s' "${VM_VOLUME_SOURCE[$i]}" | md5sum | cut -c-24)"
@@ -2789,8 +2800,6 @@ run a virtual machine.
       qemu_args+=(
         "-chardev" "socket,id=${id},path=$vm_dir/.virtiofs-$id"
         "-device" "vhost-user-fs-pci,queue-size=1024,chardev=${id},tag=${id}"
-        "-object" "memory-backend-file,id=mem,size=${memory_size}M,mem-path=/dev/shm,share=on"
-        "-numa" "node,memdev=mem"
       )
     done
   else
