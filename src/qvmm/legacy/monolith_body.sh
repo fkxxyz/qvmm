@@ -2674,7 +2674,7 @@ run a virtual machine.
   qemu_args+=("-name" "${VM_NAME}-${VM_UUID}-vm-${name}")
 
   # 机器选择
-  qemu_args+=("-machine" "pc")
+  qemu_args+=("-machine" "q35")
 
   # kvm 支持
   qemu_args+=("-accel" "kvm")
@@ -2683,10 +2683,10 @@ run a virtual machine.
   qemu_args+=("-m" "$memory_size")
 
   # 添加avx支持
-  qemu_args+=("-cpu" "SandyBridge,avx,avx2")
+  qemu_args+=("-cpu" "host")
 
   # CPU 设置
-  qemu_args+=("-smp" "4,sockets=4,cores=1,threads=1")
+  qemu_args+=("-smp" "4,sockets=1,cores=4,threads=1")
 
   # bios 设置
   if [ "$VM_BOOT" == "uefi" ]; then
