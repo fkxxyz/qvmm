@@ -131,6 +131,118 @@ cmd_fsck0() {
   esac
 }
 
+# Ensure VM instance disks exist under vm_dir.
+#
+# - System disks: create qcow2 overlays backed by base disks under VM_PATH.
+# - Data disks: create new qcow2 disks and partition/mkfs according to scheme.
+#
+# This is used by both cmd_run and cmd_edit so that `edit` works even before the first `run`.
+ensure_vm_instance_disks_exist() {
+  # $1 vm_dir
+  # $2 VM_PATH
+  # $3 scheme_json
+  # $4 disk_id_list var name
+  # $5 disk_size_list var name
+  # $6 disk_system_list var name
+  local vm_dir="$1"
+  local VM_PATH="$2"
+  local scheme_json="$3"
+  local disk_id_list_name="$4"
+  local disk_size_list_name="$5"
+  local disk_system_list_name="$6"
+
+  # Bash nameref for arrays (requires bash 4.3+).
+  # Use different local names to avoid self-referential namerefs.
+  # shellcheck disable=SC2178
+  local -n _disk_id_list="$disk_id_list_name"
+  # shellcheck disable=SC2178
+  local -n _disk_size_list="$disk_size_list_name"
+  # shellcheck disable=SC2178
+  local -n _disk_system_list="$disk_system_list_name"
+
+  local i j line
+  for ((i = 0; i < ${#_disk_id_list[@]}; i++)); do
+    # Skip disks with null size (external or disabled).
+    if [ "${_disk_size_list[$i]}" == "null" ]; then
+      continue
+    fi
+
+    local disk_path="$vm_dir/disk-${_disk_id_list[$i]}.qcow2"
+    if [ -f "$disk_path" ]; then
+      continue
+    fi
+
+    if [ "${_disk_system_list[$i]}" == "true" ]; then
+      # System disk overlay
+      local base_disk="$VM_PATH/disk-${_disk_id_list[$i]}.qcow2"
+      if [ ! -f "$base_disk" ]; then
+        echo "missing base system disk: $base_disk" >&2
+        echo "hint: run 'qvmm build' first" >&2
+        return 1
+      fi
+      echo "build snapshot: $disk_path"
+      qemu-img create -f qcow2 -b "$base_disk" -F qcow2 "$disk_path"
+    else
+      # Data disk
+      echo "build: $disk_path"
+      qemu-img create -f qcow2 "$disk_path" "${_disk_size_list[$i]}"
+
+      # From scheme read partitions; if not defined, leave disk unpartitioned.
+      local partition_fs_type_list=()
+      while IFS='' read -r line; do
+        partition_fs_type_list+=("$line")
+      done < <(jq -r ".disks[$i].partitions[].fs_type" <<< "$scheme_json" 2>/dev/null || true)
+
+      if [ "${#partition_fs_type_list[@]}" != "0" ]; then
+        if [ "${#partition_fs_type_list[@]}" -gt 4 ]; then
+          echo "mbr分区表无法大于4个主分区" >&2
+          return 1
+        fi
+
+        local partition_fs_label_list=()
+        while IFS='' read -r line; do
+          partition_fs_label_list+=("$line")
+        done < <(jq -r ".disks[$i].partitions[].fs_label" <<< "$scheme_json" 2>/dev/null || true)
+
+        local partition_size_list=()
+        while IFS='' read -r line; do
+          partition_size_list+=("$line")
+        done < <(jq -r ".disks[$i].partitions[].size" <<< "$scheme_json")
+
+        # Partition + mkfs via nbd.
+        "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
+        local nbd_device
+        nbd_device="$("$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" connect "$disk_path")"
+
+        local fdisk_cmd
+        fdisk_cmd='o\n'  # 创建 mbr 分区表
+        for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
+          fdisk_cmd="${fdisk_cmd}n\\np\\n\\n\\n"  # 新分区（主分区/默认号/默认起始扇区）
+          local size="${partition_size_list[$j]}"
+          if [ "$size" == "full" ]; then
+            fdisk_cmd="${fdisk_cmd}\\n"
+          else
+            fdisk_cmd="${fdisk_cmd}+${size}\\n"
+          fi
+        done
+        fdisk_cmd="${fdisk_cmd}w\\n"
+        # shellcheck disable=SC2059
+        printf "$fdisk_cmd" | "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo_i fdisk "$nbd_device" >/dev/null
+
+        for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
+          if [ "${partition_fs_label_list[$j]}" != "null" ] && [ "${partition_fs_label_list[$j]}" != "" ]; then
+            "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" "${partition_fs_label_list[$j]}"
+          else
+            "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" ""
+          fi
+        done
+
+        "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect "$nbd_device"
+      fi
+    fi
+  done
+}
+
 cmd_restore() {
   # 还原系统磁盘
 
@@ -518,9 +630,13 @@ edit a virtual machine's file system.
   # 清理所有的 nbd 设备
   "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
 
+  # Ensure instance disks exist (so `edit` works before the first `run`).
+  ensure_vm_instance_disks_exist "$vm_dir" "$VM_PATH" "$scheme_json" disk_id_list disk_size_list disk_system_list
+
   # 绑定所有快照磁盘到系统 nbd 设备
   echo "binding all disks to nbd devices ..."
   local nbd_device_list=()   # 每个元素类似 /dev/nbd0 的格式
+  declare -A nbd_device_map  # disk_id -> /dev/nbdX
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     if [ "${disk_size_list[$i]}" == "null" ]; then
       continue
@@ -529,8 +645,16 @@ edit a virtual machine's file system.
     if [ ! -f "$disk_path" ]; then
       continue
     fi
-    nbd_device_list+=("$("$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" connect "$disk_path")")
+    local nbd_device
+    nbd_device="$("$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" connect "$disk_path")"
+    nbd_device_list+=("$nbd_device")
+    nbd_device_map["${disk_id_list[$i]}"]="$nbd_device"
   done
+
+  if [ "${#nbd_device_list[@]}" == "0" ]; then
+    echo "no instance disks found to mount in: $vm_dir" >&2
+    return 1
+  fi
 
   # 读取所有磁盘的挂载点
   echo "reading mount points of all disks ..."
@@ -540,7 +664,6 @@ edit a virtual machine's file system.
   declare -A mount_points_map
   local mount_point_keys=''
   local partition_fs_type_list partition_size_list partition_mount_point_list
-  local nbd_device_index=0
   for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
     if [ "${disk_system_list[$i]}" != "true" ]; then
       continue
@@ -549,7 +672,11 @@ edit a virtual machine's file system.
       continue
     fi
 
-    nbd_device="${nbd_device_list[$nbd_device_index]}"
+    nbd_device="${nbd_device_map["${disk_id_list[$i]}"]}"
+    if [ ! "$nbd_device" ]; then
+      echo "missing nbd device for disk id: ${disk_id_list[$i]}" >&2
+      return 1
+    fi
 
     # 从方案读取到所有的分区配置
       local partition_fs_type_list=()
@@ -2565,85 +2692,7 @@ run a virtual machine.
     printf '\nCUSTOM_TAP_MAC=%s\n' "$CUSTOM_TAP_MAC" > "$vm_dir/config.env"
   fi
 
-  for ((i = 0; i < ${#disk_id_list[@]}; i++)); do
-    local disk_path="$vm_dir/disk-${disk_id_list[$i]}.qcow2"
-    if [ -f "$disk_path" ]; then
-      continue
-    fi
-    if [ "${disk_system_list[$i]}" == "true" ]; then
-      # 是系统磁盘，创建快照
-      echo "build snapshot: $disk_path"
-      echo qemu-img create -f qcow2 -b "$VM_PATH/disk-${disk_id_list[$i]}.qcow2" -F qcow2 "$disk_path"
-      qemu-img create -f qcow2 -b "$VM_PATH/disk-${disk_id_list[$i]}.qcow2" -F qcow2 "$disk_path"
-    else
-      # 是数据磁盘，创建磁盘
-      echo "build: $disk_path"
-      qemu-img create -f qcow2 "$disk_path" "${disk_size_list[$i]}"
-
-      # 从方案读取到所有的分区配置
-        local partition_fs_type_list=()
-        while IFS='' read -r line; do
-          partition_fs_type_list+=("$line")
-        done < <(jq -r ".disks[$i].partitions[].fs_type" <<< "$scheme_json")
-
-        if [ "${#partition_fs_type_list[@]}" -gt 4 ]; then
-          echo "mbr分区表无法大于4个主分区" >&2
-          return 1
-        fi
-
-        local partition_fs_label_list=()
-        while IFS='' read -r line; do
-          partition_fs_label_list+=("$line")
-        done < <(jq -r ".disks[$i].partitions[].fs_label" <<< "$scheme_json")
-
-        local partition_size_list=()
-        while IFS='' read -r line; do
-          partition_size_list+=("$line")
-        done < <(jq -r ".disks[$i].partitions[].size" <<< "$scheme_json")
-
-        local partition_mount_point_list=()
-        while IFS='' read -r line; do
-          partition_mount_point_list+=("$line")
-        done < <(jq -r ".disks[$i].partitions[].mount_point" <<< "$scheme_json")
-
-      if [ "${#partition_fs_type_list[@]}" != "0" ]; then
-        # 清理所有的 nbd 设备
-        "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect_all
-
-        # 绑定磁盘到系统 nbd 设备
-        local nbd_device
-        nbd_device="$("$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" connect "$disk_path")"
-
-        # 分区
-        local fdisk_cmd
-        fdisk_cmd='o\n'  # 创建 mbr 分区表
-        for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
-          fdisk_cmd="${fdisk_cmd}n\\np\\n\\n\\n"  # 创建新分区（选择主分区、默认分区号、默认第一个扇区）
-          local size="${partition_size_list[$j]}"
-          if [ "$size" == "full" ]; then
-            fdisk_cmd="${fdisk_cmd}\\n"  # 默认大小
-          else
-            fdisk_cmd="${fdisk_cmd}+${size}\\n"  # 指定大小
-          fi
-        done
-        fdisk_cmd="${fdisk_cmd}w\\n"  # 将改动实际写入到磁盘并退出
-        # shellcheck disable=SC2059
-        printf "$fdisk_cmd" | "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo_i fdisk "$nbd_device" >/dev/null
-
-        # 格式化分区
-        for ((j = 0; j < ${#partition_fs_type_list[@]}; j++)); do
-          if [ "${partition_fs_label_list[$j]}" != "null" ]; then
-            "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" "${partition_fs_label_list[$j]}"
-          else
-            "$SHELLDIR/libexec/qvmm/sudo.sh" docker_sudo "$0" mkfs "${nbd_device}p$((j+1))" "${partition_fs_type_list[$j]}" ""
-          fi
-        done
-
-        # 解绑磁盘
-        "$SHELLDIR/libexec/qvmm/safe_nbd_device_mounter.sh" disconnect "${nbd_device}"
-      fi
-    fi
-  done
+  ensure_vm_instance_disks_exist "$vm_dir" "$VM_PATH" "$scheme_json" disk_id_list disk_size_list disk_system_list
 
   # 内核参数
   local kernel_args=()
