@@ -6,7 +6,7 @@
   "boot": "kernel",
   "kernel": "debian",
   "docker": {
-    "file": "${SHELLDIR}/rootfs/debian.Dockerfile",
+    "file": "${SHELLDIR}/assets/rootfs/debian.Dockerfile",
     "tag": "debian-sshd:latest"
   },
   "disks": [

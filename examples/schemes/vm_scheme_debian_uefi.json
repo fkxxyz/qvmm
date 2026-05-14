@@ -7,7 +7,7 @@
   "kernel": "debian",
   "path": "$HOME/.cache/qemu-vm-debian-uefi-sshd",
   "docker": {
-    "file": "${SHELLDIR}/rootfs/debian.Dockerfile",
+    "file": "${SHELLDIR}/assets/rootfs/debian.Dockerfile",
     "tag": "debian-sshd:latest"
   },
   "disks": [

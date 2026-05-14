@@ -6,7 +6,7 @@
   "boot": "kernel",
   "kernel": "alpine",
   "docker": {
-    "file": "${SHELLDIR}/rootfs/alpine.Dockerfile",
+    "file": "${SHELLDIR}/assets/rootfs/alpine.Dockerfile",
     "tag": "alpine-sshd:latest"
   },
   "network": {
