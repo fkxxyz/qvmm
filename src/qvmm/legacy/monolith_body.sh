@@ -2926,7 +2926,14 @@ run a virtual machine.
   qemu_args+=("-cpu" "host")
 
   # CPU 设置
-  qemu_args+=("-smp" "4,sockets=1,cores=4,threads=1")
+  # 默认使用宿主机逻辑 CPU 数（nproc）
+  # 说明：这里对齐的是 vCPU 总数，不强求与宿主机完全一致的 NUMA/拓扑。
+  local host_cpus
+  host_cpus="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+  if ! [[ "$host_cpus" =~ ^[0-9]+$ ]] || [ "$host_cpus" -lt 1 ]; then
+    host_cpus=4
+  fi
+  qemu_args+=("-smp" "${host_cpus},sockets=1,cores=${host_cpus},threads=1")
 
   # bios 设置
   if [ "$VM_BOOT" == "uefi" ]; then
