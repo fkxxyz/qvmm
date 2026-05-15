@@ -1279,18 +1279,146 @@ parse_hostfwd() {
   VM_HOSTFWD="$(jq -r '.hostfwd' <<< "$scheme_json")"
   declare -A VM_HOSTFWD_MAP
   if [ "$VM_HOSTFWD" == "null" ]; then
-    VM_HOSTFWD='{"ssh":":22"}'
+    VM_HOSTFWD='{}'
   fi
-  VM_HOSTFWD_NAME=()
-  VM_HOSTFWD_TARGET=()
-  eval "$(jq -r '. | to_entries | map("VM_HOSTFWD_NAME+=(\"\(.key)\") VM_HOSTFWD_TARGET+=(\"\(.value)\")") | .[]' <<< "$VM_HOSTFWD")"
 
-  # 反查端口名称
-  declare -gA port_name_map
-  local i
-  for ((i = 0; i < ${#VM_HOSTFWD_NAME[@]}; i++)); do
-    port_name_map["${VM_HOSTFWD_TARGET[$i]}"]="${VM_HOSTFWD_NAME[$i]}"
-  done
+  # Ensure default ssh forwarding exists unless explicitly overridden.
+  if ! jq -e '. | has("ssh")' >/dev/null <<< "$VM_HOSTFWD"; then
+    VM_HOSTFWD="$(jq -c '. + {"ssh":":22"}' <<< "$VM_HOSTFWD")"
+  fi
+
+  VM_HOSTFWD_NAME=()
+  VM_HOSTFWD_TARGET=()   # Raw scheme value (legacy "ip:port" or raw qemu hostfwd rule)
+  VM_HOSTFWD_KIND=()     # legacy | raw
+  VM_HOSTFWD_ENDPOINT=() # endpoint_key: "proto|guestaddr|guestport"
+
+  # Use a non-whitespace separator so empty fields are preserved by `read`.
+  local QVMM_FSEP=$'\x1f'
+
+  # endpoint_key -> space-separated list of names
+  declare -gA hostfwd_endpoint_to_names
+  hostfwd_endpoint_to_names=()
+
+  qvmm__hostfwd__parse_ip_port() {
+    # Parse "addr:port" where addr may be empty or bracketed IPv6.
+    # Outputs: "addr port" (addr may be empty)
+    local s="$1"
+    local addr="" port=""
+    if [[ "$s" =~ ^\[.+\]:[0-9]+$ ]]; then
+      addr="${s%:*}"
+      port="${s##*:}"
+    else
+      port="${s##*:}"
+      if [ "$port" == "$s" ]; then
+        return 1
+      fi
+      addr="${s%:*}"
+    fi
+    [[ "$port" =~ ^[0-9]+$ ]] || return 1
+    printf '%s%s%s\n' "$addr" "$QVMM_FSEP" "$port"
+  }
+
+  qvmm__hostfwd__parse_qemu_rule() {
+    # Accept:
+    #   hostfwd=tcp:... or tcp:... / udp:...
+    # Grammar (QEMU slirp):
+    #   <proto>:[<hostaddr>]:<hostport>-[<guestaddr>]:<guestport>
+    # hostaddr/guestaddr may be empty. IPv6 address may be in [..].
+    # Outputs: "proto hostport guestaddr guestport"
+    local v="$1"
+    v="${v#hostfwd=}"
+
+    # No commas allowed; hostfwd rules are single items inside -netdev user,...
+    if [[ "$v" == *","* ]]; then
+      return 2
+    fi
+
+    local proto rest left right
+    proto="${v%%:*}"
+    rest="${v#*:}"
+    if [ "$proto" != "tcp" ] && [ "$proto" != "udp" ]; then
+      return 1
+    fi
+    if [ "$rest" == "$v" ]; then
+      return 1
+    fi
+    left="${rest%%-*}"
+    right="${rest#*-}"
+    if [ "$right" == "$rest" ]; then
+      return 1
+    fi
+
+    local hostaddr hostport guestaddr guestport
+
+    # host part: <hostaddr>:<hostport> (hostaddr may be empty)
+    if [[ "$left" =~ ^\[.+\]:[0-9]+$ ]]; then
+      hostaddr="${left%:*}"
+      hostport="${left##*:}"
+    else
+      hostport="${left##*:}"
+      if [ "$hostport" == "$left" ]; then
+        return 1
+      fi
+      hostaddr="${left%:*}"
+    fi
+    [[ "$hostport" =~ ^[0-9]+$ ]] || return 1
+
+    # guest part: <guestaddr>:<guestport> (guestaddr may be empty)
+    if [[ "$right" =~ ^\[.+\]:[0-9]+$ ]]; then
+      guestaddr="${right%:*}"
+      guestport="${right##*:}"
+    else
+      guestport="${right##*:}"
+      if [ "$guestport" == "$right" ]; then
+        return 1
+      fi
+      guestaddr="${right%:*}"
+    fi
+    [[ "$guestport" =~ ^[0-9]+$ ]] || return 1
+
+    printf '%s%s%s%s%s%s%s\n' "$proto" "$QVMM_FSEP" "$hostport" "$QVMM_FSEP" "$guestaddr" "$QVMM_FSEP" "$guestport"
+  }
+
+  while IFS=$'\t' read -r k v; do
+    VM_HOSTFWD_NAME+=("$k")
+    VM_HOSTFWD_TARGET+=("$v")
+
+    local kind proto hostport guestaddr guestport endpoint_key
+    kind="legacy"
+    proto="tcp"
+    hostport=""
+    guestaddr=""
+    guestport=""
+
+    if [[ "$v" == hostfwd=* || "$v" == tcp:* || "$v" == udp:* ]]; then
+      kind="raw"
+      if ! IFS="$QVMM_FSEP" read -r proto hostport guestaddr guestport < <(qvmm__hostfwd__parse_qemu_rule "$v"); then
+        echo "invalid hostfwd rule for '$k': $v" >&2
+        return 1
+      fi
+    else
+      # Legacy: v is guest "ip:port" (addr may be empty or bracketed IPv6)
+      if ! IFS="$QVMM_FSEP" read -r guestaddr guestport < <(qvmm__hostfwd__parse_ip_port "$v"); then
+        echo "invalid hostfwd target for '$k' (expected ip:port): $v" >&2
+        return 1
+      fi
+    fi
+
+    # Use '*' to represent omitted guestaddr (":port") in endpoint_key.
+    if [ -z "$guestaddr" ]; then
+      guestaddr='*'
+    fi
+
+    endpoint_key="${proto}|${guestaddr}|${guestport}"
+    VM_HOSTFWD_KIND+=("$kind")
+    VM_HOSTFWD_ENDPOINT+=("$endpoint_key")
+
+    if [ "${hostfwd_endpoint_to_names[$endpoint_key]+x}" ]; then
+      hostfwd_endpoint_to_names[$endpoint_key]="${hostfwd_endpoint_to_names[$endpoint_key]} $k"
+    else
+      hostfwd_endpoint_to_names[$endpoint_key]="$k"
+    fi
+  done < <(jq -r '. | to_entries[] | "\(.key)\t\(.value)"' <<< "$VM_HOSTFWD")
 }
 
 # cmd_list() { extracted to src/qvmm/commands/basic.sh
@@ -1971,18 +2099,81 @@ get_status() {
   #   port-vm-xxx-xxx: 所有已转发的端口号，0 未运行，其它 所有已转发的端口号
   local line name pid local_port target port_name
 
-  [[ -v port_name_map ]] || declare -gA port_name_map
+  [[ -v hostfwd_endpoint_to_names ]] || declare -gA hostfwd_endpoint_to_names
+
+  qvmm__status__parse_hostfwd_item() {
+    # Input: line like "hostfwd=tcp:127.0.0.1:10022-:22," (trailing comma required)
+    # Output: "proto hostport guestaddr guestport"
+    local item="$1"
+    item="${item%,}"
+    item="${item#hostfwd=}"
+
+    local proto rest left right
+    proto="${item%%:*}"
+    rest="${item#*:}"
+    if [ "$proto" != "tcp" ] && [ "$proto" != "udp" ]; then
+      return 1
+    fi
+    if [ "$rest" == "$item" ]; then
+      return 1
+    fi
+
+    left="${rest%%-*}"
+    right="${rest#*-}"
+    if [ "$right" == "$rest" ]; then
+      return 1
+    fi
+
+    local hostaddr hostport guestaddr guestport
+
+    # host part: <hostaddr>:<hostport> (hostaddr may be empty)
+    if [[ "$left" =~ ^\[.+\]:[0-9]+$ ]]; then
+      hostaddr="${left%:*}"
+      hostport="${left##*:}"
+    else
+      hostport="${left##*:}"
+      if [ "$hostport" == "$left" ]; then
+        return 1
+      fi
+      hostaddr="${left%:*}"
+    fi
+    [[ "$hostport" =~ ^[0-9]+$ ]] || return 1
+
+    # guest part: <guestaddr>:<guestport> (guestaddr may be empty)
+    if [[ "$right" =~ ^\[.+\]:[0-9]+$ ]]; then
+      guestaddr="${right%:*}"
+      guestport="${right##*:}"
+    else
+      guestport="${right##*:}"
+      if [ "$guestport" == "$right" ]; then
+        return 1
+      fi
+      guestaddr="${right%:*}"
+    fi
+    [[ "$guestport" =~ ^[0-9]+$ ]] || return 1
+
+    local QVMM_FSEP=$'\x1f'
+    printf '%s%s%s%s%s%s%s\n' "$proto" "$QVMM_FSEP" "$hostport" "$QVMM_FSEP" "$guestaddr" "$QVMM_FSEP" "$guestport"
+  }
 
   # 获取所有已运行的
   while IFS='' read -r line; do
     name="$(sed -E "s/.*${vm_uuid}-vm-([^[:space:]]+) .*/\1/g" <<< "$line")"
     pid="$(cut -d' ' -f1 <<< "$line")"
     while read -r line1; do
-      read -r local_port target < <(sed -E 's/hostfwd=tcp:127.0.0.1:([^,]*)-([^,]*),/\1 \2/g' <<< "$line1")
-      port_name="${port_name_map["$target"]}"
-      if [ "$port_name" ]; then
-        vm_status["port-vm-${name}-${port_name}"]="$local_port"
+      local parsed proto hostport guestaddr guestport endpoint_key names n
+      parsed="$(qvmm__status__parse_hostfwd_item "$line1" 2>/dev/null || true)"
+      [ "$parsed" ] || continue
+      IFS=$'\x1f' read -r proto hostport guestaddr guestport <<< "$parsed"
+      if [ -z "$guestaddr" ]; then
+        guestaddr='*'
       fi
+      endpoint_key="${proto}|${guestaddr}|${guestport}"
+      names="${hostfwd_endpoint_to_names["$endpoint_key"]}"
+      [ "$names" ] || continue
+      for n in $names; do
+        vm_status["port-vm-${name}-${n}"]="$hostport"
+      done
     done < <(grep -o 'hostfwd=[^,]*,' <<< "$line")
     vm_status["status-vm-${name}"]=1
     vm_status["pid-vm-${name}"]="$pid"
@@ -2873,10 +3064,34 @@ run a virtual machine.
     # 端口转发
     local hostfwd_args=""
     local free_ports
-    # shellcheck disable=SC2207
-    free_ports=($(cmd_get_free_port_n 12282 "${#VM_HOSTFWD_NAME[@]}"))
+    local legacy_count=0
     for ((i = 0; i < ${#VM_HOSTFWD_NAME[@]}; i++)); do
-      hostfwd_args+=",hostfwd=tcp:127.0.0.1:${free_ports[$i]}-${VM_HOSTFWD_TARGET[$i]}"
+      if [ "${VM_HOSTFWD_KIND[$i]}" == "legacy" ]; then
+        legacy_count=$((legacy_count + 1))
+      fi
+    done
+
+    if [ "$legacy_count" -gt 0 ]; then
+      # shellcheck disable=SC2207
+      free_ports=($(cmd_get_free_port_n 12282 "$legacy_count"))
+    else
+      free_ports=()
+    fi
+
+    local legacy_i=0
+    for ((i = 0; i < ${#VM_HOSTFWD_NAME[@]}; i++)); do
+      if [ "${VM_HOSTFWD_KIND[$i]}" == "raw" ]; then
+        local v="${VM_HOSTFWD_TARGET[$i]}"
+        if [[ "$v" == *","* ]]; then
+          echo "invalid hostfwd rule (contains comma): ${VM_HOSTFWD_NAME[$i]}=$v" >&2
+          return 1
+        fi
+        v="${v#hostfwd=}"
+        hostfwd_args+=",hostfwd=${v}"
+      else
+        hostfwd_args+=",hostfwd=tcp:127.0.0.1:${free_ports[$legacy_i]}-${VM_HOSTFWD_TARGET[$i]}"
+        legacy_i=$((legacy_i + 1))
+      fi
     done
 
     qemu_args+=(

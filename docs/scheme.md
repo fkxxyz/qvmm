@@ -201,7 +201,7 @@ docker build [context](https://docs.docker.com/engine/reference/commandline/buil
 
 ## hostfwd
 
-要转发到主机的 [ip:port] 列表，object 类型，可选。object 中每一个 key-value 对应一个要转发的端口，其意义如下。默认值是 {"ssh":":22"}，注意自定义会覆盖该默认值。
+要转发到主机的端口规则，object 类型，可选。object 中每一个 key-value 对应一个要转发的端口，其意义如下。默认会包含 {"ssh":":22"}（除非显式提供 ssh）。
 
 ### key
 
@@ -209,7 +209,25 @@ docker build [context](https://docs.docker.com/engine/reference/commandline/buil
 
 ### value
 
-虚拟机内地址 ip:port，string 类型，必选
+string 类型，必选。支持两种写法：
+
+1) **旧写法（legacy）**：虚拟机内地址 `ip:port`（ip 可省略，表示 guest 侧任意地址），例如：
+
+- `":22"`
+- `"127.0.0.1:80"`
+- `"[::1]:22"`
+
+该写法下，qvmm 会自动选择主机空闲端口（从 12282 起扫描），并绑定到 `127.0.0.1`。
+
+2) **QEMU hostfwd 直通写法（raw）**：直接写 QEMU user-net 的 `hostfwd` 规则（可选带 `hostfwd=` 前缀），例如：
+
+- `"tcp:127.0.0.1:10022-:22"`
+- `"hostfwd=tcp::8080-127.0.0.1:80"`（省略 hostaddr）
+- `"udp:[::1]:5353-:5353"`
+
+该写法下，qvmm 会将规则原样传给 QEMU；端口冲突等错误由 QEMU 直接报错。
+
+注意：value **不允许包含逗号 `,`**，否则会被视为非法。
 
 
 
