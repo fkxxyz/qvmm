@@ -47,6 +47,8 @@ Commands:
   stopall               stop all virtial machines
   chvt <name> <N>       send ctrl-alt-fN to a virtial machine
 
+  ps                    list vm cpu/memory usage (qemu process)
+
   help
 ' "$0"
 }
